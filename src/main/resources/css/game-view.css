@@ -1,0 +1,37 @@
+
+.river-label {
+    -fx-font-family: "Friday13";
+    -fx-font-weight: bold;
+    -fx-font-size: 14px;
+    -fx-text-fill: #f1c40f;
+}
+
+.pile-label {
+    -fx-font-family: "Friday13";
+    -fx-font-weight: bold;
+    -fx-font-size: 14px;
+    -fx-text-fill: #ff0000;
+}
+
+.discard-label {
+    -fx-font-family: "Friday13";
+    -fx-font-weight: bold;
+    -fx-font-size: 14px;
+    -fx-text-fill: #00ffff;
+}
+
+.player-label {
+    -fx-font-family: "Friday13";
+    -fx-font-weight: bold;
+    -fx-font-size: 16px;
+    -fx-background-color: rgba(0,0,0,0.3);
+    -fx-text-fill: #ff00ff;
+    -fx-padding: 5;
+    -fx-background-radius: 5;
+}
+
+
+
+
+
+

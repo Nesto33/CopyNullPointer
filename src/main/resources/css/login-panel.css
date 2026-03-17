@@ -1,0 +1,28 @@
+
+.login-panel {
+    -fx-background-color: rgba(10, 0, 20, 0.9); /* Presque opaque pour la lisibilité */
+    -fx-border-color: #00ffff; /* Bordure Cyan */
+    -fx-border-width: 2px;
+    -fx-effect: dropshadow(three-pass-box, #ff00ff, 15, 0.5, 0, 0); /* Glow Magenta */
+}
+
+.login-title {
+    -fx-font-family: "Friday13";
+    -fx-font-size: 32px;
+    -fx-text-fill: #ff00ff;
+    -fx-padding: 0 0 20 0;
+}
+
+.login-input {
+    -fx-background-color: rgba(0, 255, 255, 0.1);
+    -fx-border-color: #00ffff;
+    -fx-border-width: 0 0 2 0; /* Uniquement une ligne en bas pour le style cyber */
+    -fx-text-fill: white;
+    -fx-font-family: "Courier New";
+    -fx-prompt-text-fill: rgba(0, 255, 255, 0.5);
+}
+
+.login-input:focused {
+    -fx-background-color: rgba(0, 255, 255, 0.2);
+    -fx-border-color: #ff00ff; /* Devient magenta quand on tape */
+}

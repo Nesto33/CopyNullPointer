@@ -1,0 +1,131 @@
+/* Fond "Vide sidéral corrompu" */
+.menu-background {
+    -fx-background-image: url("../images/menu_background.png");
+    -fx-background-size: cover;
+    -fx-background-position: center;
+    -fx-background-repeat: no-repeat;
+}
+
+.menu2-background {
+    -fx-background-image: url("../images/menu2_background.png");
+    -fx-background-size: 100% 100%;
+    -fx-background-position: center;
+    -fx-background-repeat: no-repeat;
+}
+
+.table-background {
+    -fx-background-image: url("../images/table_background.png");
+    -fx-background-size: 100% 100%;
+    -fx-background-position: center center;
+    -fx-background-repeat: no-repeat;
+}
+
+/* Grille Rétro (Vaporwave style) */
+.retro-grid {
+    -fx-background-size: 40px 40px;
+    -fx-background-repeat: repeat;
+    -fx-background-image:
+        linear-gradient(to right, rgba(0, 255, 255, 0.2) 2%, transparent 2%),
+        linear-gradient(to bottom, rgba(255, 0, 255, 0.2) 2%, transparent 2%);
+}
+
+/* L'effet "Scanlines" (Lignes de télé CRT) */
+.scanlines {
+    -fx-background-color: linear-gradient(to bottom, rgba(0,0,0,0) 50%, rgba(0,0,0,0.25) 50%);
+    -fx-background-size: 100% 4px;
+    -fx-opacity: 0.6;
+}
+
+/* Boutons "Ligne de commande" - STYLE UNIFIÉ */
+.menu-btn {
+    -fx-background-color: rgba(0, 0, 0, 0.6);
+    -fx-text-fill: #e0e0e0;
+    -fx-font-family: "Impact", "Courier New", monospace;
+    -fx-font-size: 20px; /* Taille unifiée pour les boutons du menu */
+    -fx-border-color: #00ffff; /* Cyan par défaut */
+    -fx-border-width: 3px;
+    -fx-border-style: solid;
+    -fx-padding: 8 30; /* Padding unifié */
+    -fx-cursor: hand;
+    -fx-effect: dropshadow(one-pass-box, #ff00ff, 0, 0, 5, 5); /* Ombre Magenta */
+    -fx-rotate: -2;
+}
+
+.menu-btn:hover {
+    -fx-background-color: #00ffff;
+    -fx-text-fill: #000000;
+    -fx-border-color: #ff00ff;
+    -fx-effect: dropshadow(one-pass-box, #ffffff, 0, 0, 5, 5);
+    -fx-rotate: 0;
+}
+
+/* --- Style Spécifique pour le bouton AUDIO OFF --- */
+/* On change UNIQUEMENT la couleur de la bordure */
+.menu-btn.audio-off {
+    -fx-border-color: #ff0055; /* Bordure rouge/rose */
+}
+
+/* Au survol du bouton OFF, on garde la bordure rouge mais on applique les autres effets de hover */
+.menu-btn.audio-off:hover {
+    -fx-background-color: #00ffff; /* Fond cyan comme les autres */
+    -fx-text-fill: #000000;
+    -fx-border-color: #ff0055; /* On garde la bordure rouge pour montrer l'état */
+    -fx-effect: dropshadow(one-pass-box, #ffffff, 0, 0, 5, 5);
+    -fx-rotate: 0;
+}
+
+
+/* Texte Glitché (Base) */
+.glitch-text {
+    -fx-font-family: "Friday13";
+    -fx-font-size: 90px;
+    -fx-stroke: black;
+    -fx-stroke-width: 2px;
+    -fx-effect: dropshadow(one-pass-box, rgba(0,0,0,0.8), 5, 0.0, 5, 5);
+}
+
+/* --- STYLES POUR LE PANNEAU DE LOBBIES --- */
+.lobby-panel {
+    -fx-background-color: rgba(10, 10, 20, 0.75);
+    -fx-border-color: #ff00ff;
+    -fx-border-width: 2px;
+    -fx-effect: dropshadow(gaussian, rgba(0, 255, 255, 0.5), 10, 0, 0, 0);
+}
+
+.lobby-scroll-pane {
+    -fx-background: transparent;
+    -fx-background-color: transparent;
+    -fx-padding: 5;
+}
+
+.lobby-title {
+    -fx-font-family: "Friday13";
+    -fx-font-size: 24px;
+    -fx-text-fill: #00ffff;
+    -fx-padding: 0 0 10 0;
+    -fx-border-color: transparent transparent #ff00ff transparent;
+    -fx-border-width: 2px;
+}
+
+.lobby-entry {
+    -fx-padding: 10px;
+    -fx-border-width: 0 0 1px 0;
+    -fx-border-color: rgba(255, 0, 255, 0.3);
+}
+
+.lobby-entry:hover {
+    -fx-background-color: rgba(0, 255, 255, 0.1);
+}
+
+.lobby-entry-name {
+    -fx-font-family: "Courier New", monospace;
+    -fx-font-size: 18px;
+    -fx-text-fill: white;
+}
+
+.lobby-entry-details {
+    -fx-font-family: "Courier New", monospace;
+    -fx-font-size: 14px;
+    -fx-text-fill: #a0a0a0;
+}
+

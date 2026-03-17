@@ -1,11 +1,13 @@
 package fr.univ.riverdeutsch.model;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Stack;
 
-public class  Board {
+public class Board implements Serializable {
+    private static final long serialVersionUID = 1L;
     private final Deck deck;
     private final List<Card> river;
     private final Stack<Card> discardPile;

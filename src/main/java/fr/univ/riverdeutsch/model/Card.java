@@ -1,6 +1,9 @@
 package fr.univ.riverdeutsch.model;
 
-public class Card {
+import java.io.Serializable;
+
+public class Card implements Serializable {
+    private static final long serialVersionUID = 1L;
     private final int rank;
     private final String suit;
     private boolean isFaceUp;

@@ -1,10 +1,12 @@
 package fr.univ.riverdeutsch.model;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-public class Deck {
+public class Deck implements Serializable {
+    private static final long serialVersionUID = 1L;
     private final List<Card> cards;
 
 

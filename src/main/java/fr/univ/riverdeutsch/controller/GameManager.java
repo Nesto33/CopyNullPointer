@@ -1,6 +1,5 @@
 package fr.univ.riverdeutsch.controller;
 
-import com.sun.media.jfxmedia.events.PlayerStateEvent;
 import fr.univ.riverdeutsch.logic.PokerEvaluator;
 import fr.univ.riverdeutsch.logic.PowerEngine;
 import fr.univ.riverdeutsch.logic.RoundManager;
@@ -8,75 +7,66 @@ import fr.univ.riverdeutsch.model.Board;
 import fr.univ.riverdeutsch.model.Card;
 import fr.univ.riverdeutsch.model.Player;
 
+import java.io.Serializable;
 import java.util.*;
 
-public class GameManager {
+public class GameManager implements Serializable {
+    private static final long serialVersionUID = 1L;
+
     private final Board board;
     private final List<Player> players;
     private final PowerEngine powerEngine;
     private final RoundManager roundManager;
-    private GameEventListener gameEventListener;
-    //le listener est un objet qui va permettre de faire le lien entre le controller et la view, il va permettre de notifier la view des changements d'état du jeu pour que la view puisse se mettre à jour en conséquence.
-    //C'est une interface qui va être implémentée par la view et qui va contenir des méthodes comme onTurnChanged, onRoundStarted, onRoundEnded, onGameEnded, onPowerExecuted, onGameMessage, etc...
-    // Ces méthodes vont être appelées par le controller pour notifier la view des changements d'état du jeu.
 
+    // transient : cet attribut ne sera pas sérialisé/envoyé sur le réseau
+    private transient GameEventListener gameEventListener;
 
     private int currentPlayerIndex;
     private boolean snapEnabled = false;
     private Card pendingCard = null;
     private Player deutschCaller = null;
-    private boolean isFinalTurn = false;
     private int roundCount = 0;
-    private Integer firstSelectedCardIndex = null; //pour le swap plus tard dans handleTargetSelected.
+    private Integer firstSelectedCardIndex = null;
 
+    // Mémoire centrale des cartes que chaque joueur a le droit de voir (pour mode réseau)
+    private Map<String, List<Card>> visibleCardsMap = new HashMap<>();
+
+    // Stocke le choix de chaque joueur pour la phase d'annonce (utiliser la rivière ou non)
+    private Map<String, Boolean> riverChoices = new HashMap<>();
 
     public GameManager() {
         this.board = new Board();
         this.players = new ArrayList<>();
         this.powerEngine = new PowerEngine();
         this.roundManager = new RoundManager();
-
-        //pour les turns
         this.currentPlayerIndex = 0;
-
     }
 
     public enum GameState {
         NORMAL,
-        WAITING_FOR_POWER_TARGET
+        WAITING_FOR_POWER_TARGET,
+        ANNOUNCEMENT // Attente des choix de la phase d'annonce (après Deutsch)
     }
 
     private GameState currentState = GameState.NORMAL;
     private Card activePowerCard = null;
 
+    // GETTERS
+    public Board getBoard() { return this.board; }
+    public List<Player> getPlayers() { return this.players; }
+    public Player getCurrentPlayer() { return players.isEmpty() ? null : players.get(currentPlayerIndex); }
+    public Card getPendingCard() { return this.pendingCard; }
+    public GameState getCurrentState() { return this.currentState; }
+    public Card getActivePowerCard() { return this.activePowerCard; }
+    public Map<String, List<Card>> getVisibleCardsMap() { return this.visibleCardsMap; }
+    public Map<String, Boolean> getRiverChoices() { return this.riverChoices; }
 
-    //GETTERS
-    public Board getBoard() {
-        return this.board;
-    }
-    public List<Player> getPlayers() {
-        return this.players;
-    }
-    public Player getCurrentPlayer() {
-        return players.isEmpty() ?  null : players.get(currentPlayerIndex);
-    }
-    public Card getPendingCard(){
-        return this.pendingCard;
-    }
-    public GameState getCurrentState() {
-        return this.currentState;
-    }
-    public Card getActivePowerCard() {
-        return this.activePowerCard;
-    }
-
-
-    //SETTERS
+    // SETTERS
     public void setGameEventListener(GameEventListener listener) {
         this.gameEventListener = listener;
     }
 
-    //LOGIQUE DU JEU
+    // LOGIQUE DU JEU
     public void addPlayer(Player player) {
         if (player != null && players.size() < 4) players.add(player);
     }
@@ -84,30 +74,23 @@ public class GameManager {
     public void startNewGame() {
         this.roundCount = 0;
         this.currentPlayerIndex = 0;
-
         this.snapEnabled = false;
         this.deutschCaller = null;
-        this.isFinalTurn = false;
         this.pendingCard = null;
 
-        board.initializeBoard();
-        startNewRound(); // --> le initial peek est la dedans.
+        // Réinitialiser les points
+        for (Player p : players) {
+            p.addGamePoints(-p.getTotalGamePoints());
+            p.setNextRoundBonus(PokerEvaluator.HandType.NONE);
+        }
 
+        board.initializeBoard();
+        startNewRound();
     }
 
     public void nextTurn() {
         if (players.isEmpty()) return;
-        int nextIndex = (currentPlayerIndex + 1) % players.size(); // modulo pour jamais dépasser le handsize.
-        Player nextPlayer = players.get(nextIndex);
-
-
-
-        if(isFinalTurn && nextPlayer.equals(deutschCaller)){
-            System.out.println("Fin de la manche ! Décompte des points...");
-            chechVictory();
-            return;
-            // ECRAN DES SCORES
-        }
+        int nextIndex = (currentPlayerIndex + 1) % players.size();
         currentPlayerIndex = nextIndex;
 
         if (gameEventListener != null) {
@@ -115,25 +98,44 @@ public class GameManager {
         }
     }
 
+    // Démarre la phase d'annonce : toutes les cartes sont révélées, on attend les votes
+    public void startAnnouncementPhase() {
+        this.currentState = GameState.ANNOUNCEMENT;
+
+        for (Player p : players) {
+            for (Card c : p.getHand()) c.setFaceUp(true);
+        }
+        for (Card c : board.getRiver()) c.setFaceUp(true);
+
+        if (gameEventListener != null) {
+            gameEventListener.onGameMessage("PHASE D'ANNONCE : UTILISEZ-VOUS LA RIVIÈRE ?", "WARNING");
+        }
+    }
+
+    // Réception du choix d'un joueur concernant la rivière
+    public void submitRiverChoice(Player player, boolean useRiver) {
+        this.riverChoices.put(player.getName(), useRiver);
+
+        if (this.riverChoices.size() == this.players.size()) {
+            chechVictory();
+        }
+    }
+
     public List<Card> getInitialPeekCard(Player player, int count) {
         if (player == null || player.getHand().isEmpty()) return Collections.emptyList();
-
         List<Card> hand = player.getHand();
         int actualCount = Math.min(count, hand.size());
-
         return new ArrayList<>(hand.subList(0, actualCount));
     }
 
-
     // Les pouvoirs
-    public List<Card> applyCardPower(Card card, Integer myCardIndex, Integer targetPlayerIndex, Integer targetCardIndex, Integer riverIndex){
+    public List<Card> applyCardPower(Card card, Integer myCardIndex, Integer targetPlayerIndex, Integer targetCardIndex, Integer riverIndex) {
         boolean targetWasProtected = false;
         boolean targetHasGodMod = false;
         Player target = null;
         if (targetPlayerIndex != null && targetPlayerIndex >= 0 && targetPlayerIndex < players.size()) {
             target = players.get(targetPlayerIndex);
             targetWasProtected = target.getisProtected();
-            // Le God Mod est actif si le bonus de la manche est un CARRÉ
             targetHasGodMod = (target.getNextRoundBonus() == PokerEvaluator.HandType.CARRE);
         }
 
@@ -143,70 +145,67 @@ public class GameManager {
         );
 
         if (gameEventListener != null) {
-            target = (targetPlayerIndex != null) ? players.get(targetPlayerIndex) : null;
-            gameEventListener.onPowerExecuted(card, getCurrentPlayer(), target);
+            Player notifyTarget = (targetPlayerIndex != null) ? players.get(targetPlayerIndex) : null;
+            gameEventListener.onPowerExecuted(card, getCurrentPlayer(), notifyTarget);
 
-            // CAS 1 : L'attaque échoue à cause du GOD MOD (Carré)
             if (card.getPower() == Card.Power.ATTACK && targetHasGodMod) {
-                gameEventListener.onGameMessage("⚡ GOD MOD ! " + target.getName() + " est intouchable !", "WARNING");
-            }
-
-            // CAS 2 : L'attaque échoue à cause du BOUCLIER (Deux Paires)
-            else if (targetWasProtected && !target.getisProtected()) {
+                gameEventListener.onGameMessage("⚡ GOD MOD ! " + notifyTarget.getName() + " est intouchable !", "WARNING");
+            } else if (targetWasProtected && target != null && !target.getisProtected()) {
                 gameEventListener.onGameMessage("🛡️ BOUCLIER ! L'attaque contre " + target.getName() + " est bloquée.", "SUCCESS");
             }
-
-            // CAS 3 : Notification simple pour l'échange (Valet)
-            if (card.getPower() == Card.Power.SWAP) {
+            if (card.getPower() == Card.Power.SWAP && notifyTarget != null) {
                 gameEventListener.onGameMessage("🔄 ÉCHANGE ! " + getCurrentPlayer().getName() +
-                        " a volé une carte à " + target.getName(), "INFO");
+                        " a volé une carte à " + notifyTarget.getName(), "INFO");
             }
         }
         return result;
     }
 
-    //ROUND ET BONUS
+    // ROUND ET BONUS
     public void startNewRound() {
-        if (roundCount >= 4){
+        if (roundCount >= 4) {
             endGame();
             return;
         }
 
         this.snapEnabled = false;
         this.deutschCaller = null;
-        this.isFinalTurn = false;
         this.pendingCard = null;
+        this.riverChoices.clear();
+        this.currentState = GameState.NORMAL;
 
         roundManager.resetForNewRound(board, players);
         board.initializeBoard();
         roundManager.distributeInitialCards(board, players);
 
-
-
+        // Calcul des cartes visibles par joueur au début de la manche
+        this.visibleCardsMap.clear();
         Map<Player, List<Card>> allPeeks = new HashMap<>();
 
-        for (Player player : players ){
+        for (Player player : players) {
             int cardsToReveal = roundManager.getPeekCount(player);
-            List<Card> cardsToShow = getInitialPeekCard(player, cardsToReveal);
+            List<Card> cardsToShow = new ArrayList<>(getInitialPeekCard(player, cardsToReveal));
+
+            // Bonus PAIR : voir la première carte de la rivière
+            Card bonusRiver = roundManager.getBonusRiverCard(player, board);
+            if (bonusRiver != null) {
+                cardsToShow.add(bonusRiver);
+            }
+
+            this.visibleCardsMap.put(player.getName(), cardsToShow);
             allPeeks.put(player, cardsToShow);
-
-            Card secretRiver = roundManager.getBonusRiverCard(player,board);
-
-
         }
+
         if (gameEventListener != null) {
             gameEventListener.onRoundStarted(roundCount, allPeeks);
             gameEventListener.onTurnChanged(getCurrentPlayer());
         }
         System.out.println("Manche prête. Le Snap sera activé après la première action.");
         roundManager.clearBonuses(players);
-        roundCount ++;
-
+        roundCount++;
     }
 
-
-
-    //ACTIONS JEU
+    // ACTIONS JEU
     public Card playerDrawsFromDeck(Player player) {
         if (!player.equals(getCurrentPlayer()) || pendingCard != null || currentState != GameState.NORMAL) {
             return null;
@@ -223,28 +222,20 @@ public class GameManager {
 
     private Card safeDraw() {
         if (board.isDeckEmpty()) {
-            System.out.println(" Empty deck ! Remélange de la défausse...");
+            System.out.println("Empty deck ! Remélange de la défausse...");
             board.reshuffleDiscardIntoDeck();
         }
         return board.drawFromDeck();
     }
 
-    //mise en place d'un système de pendingCard pour gérer le fait que le joueur doit choisir entre jeter la carte ou remplacer une carte de sa main par la carte piochée,
-    // et que tant qu'il n'a pas fait ce choix, il ne peut pas faire d'autres actions (comme appeler snap ou deutsch).
     public void discardPendingCard() {
         if (pendingCard == null) return;
-        //Player p = getCurrentPlayer();
-
 
         board.addToDiscard(pendingCard);
         this.snapEnabled = true;
-
-        // PAS ACTION DE CARTE, donc pas de pouvoir à appliquer
-
         pendingCard = null;
         nextTurn();
     }
-
 
     public void replaceCardWithPending(int cardIndexInHand) {
         if (pendingCard == null) return;
@@ -252,39 +243,32 @@ public class GameManager {
         Player p = getCurrentPlayer();
         Card oldCard = p.getHand().get(cardIndexInHand);
 
-        // action
         p.getHand().set(cardIndexInHand, pendingCard);
         board.addToDiscard(oldCard);
         this.snapEnabled = true;
         pendingCard = null;
 
-        // ici on regarde le pouvoir
+        // Le pouvoir est sur la carte remplacée (oldCard)
         if (oldCard.getPower() != Card.Power.NONE) {
-            // on bloque le jeu le temps d'appliquer
             this.currentState = GameState.WAITING_FOR_POWER_TARGET;
             this.activePowerCard = oldCard;
 
-            //  prévient la vue qu'on attend un choix
             if (gameEventListener != null) {
                 gameEventListener.onPowerExecuted(oldCard, p, null);
                 gameEventListener.onGameMessage("CHOISISSEZ UNE CIBLE POUR LE POUVOIR", "INFO");
             }
         } else {
-            // passe au tour suivant normalement
             nextTurn();
         }
     }
-
 
     public void handleTargetSelected(Integer targetPlayerIndex, Integer targetCardIndex, Integer riverIndex) {
         if (currentState != GameState.WAITING_FOR_POWER_TARGET || activePowerCard == null) return;
 
         Card.Power power = activePowerCard.getPower();
 
-        // le swap ici
+        // SWAP : sélection en deux étapes
         if (power == Card.Power.SWAP) {
-            // on doit cliquer sur la carte de notre main (a voir je suis pas sur, est ce que entre deux adversaires possibles ???)
-
             if (firstSelectedCardIndex == null) {
                 if (targetPlayerIndex != null && targetPlayerIndex == currentPlayerIndex) {
                     this.firstSelectedCardIndex = targetCardIndex;
@@ -297,20 +281,17 @@ public class GameManager {
                 return;
             }
 
-            // Étape 2 : on doit cliquer sur la carte d'un adversaire
             if (targetPlayerIndex != null && targetPlayerIndex != currentPlayerIndex) {
-
                 applyCardPower(activePowerCard, firstSelectedCardIndex, targetPlayerIndex, targetCardIndex, null);
                 finalizePower();
-                nextTurn(); // on passe au suivant du coup
+                nextTurn();
             } else {
                 if (gameEventListener != null) gameEventListener.onGameMessage("CLIQUEZ SUR UN ADVERSAIRE !", "WARNING");
             }
             return;
         }
 
-        // AUTRES POUVOIRS (DAME, AS, 7, 8, 9, 10)
-        // la logique normal
+        // AUTRES POUVOIRS
         boolean isValid = switch (power) {
             case PEEK_RIVER -> (riverIndex != null);
             case PEEK_OPPONENT -> (targetPlayerIndex != null && targetPlayerIndex != currentPlayerIndex);
@@ -321,65 +302,60 @@ public class GameManager {
 
         if (isValid) {
             List<Card> revealedCards = applyCardPower(activePowerCard, null, targetPlayerIndex, targetCardIndex, riverIndex);
-
             boolean isPeekPower = power == Card.Power.PEEK || power == Card.Power.PEEK_OPPONENT || power == Card.Power.PEEK_RIVER;
 
             if (isPeekPower) {
-                if (gameEventListener != null && revealedCards != null && !revealedCards.isEmpty()) {
+                if (revealedCards != null && !revealedCards.isEmpty()) {
+                    // Mémoriser les cartes vues dans visibleCardsMap pour la sérialisation réseau
+                    visibleCardsMap.computeIfAbsent(getCurrentPlayer().getName(), k -> new ArrayList<>())
+                            .addAll(revealedCards);
 
-
-                    gameEventListener.onCardsRevealed(revealedCards);
-                    // On ne finalise PAS et on ne passe PAS au tour suivant. La vue gérera ça.
+                    if (gameEventListener != null) {
+                        gameEventListener.onCardsRevealed(revealedCards);
+                        // La vue appellera concludePowerVision() après l'affichage temporaire
+                    } else {
+                        finalizePower();
+                        nextTurn();
+                    }
                 } else {
-                    // Si la vision n'a rien révélé (erreur ?), on continue normalement.
                     finalizePower();
                     nextTurn();
                 }
             } else {
-                // Pour les autres pouvoirs (ATTACK), on finalise et on passe au tour suivant.
                 finalizePower();
                 nextTurn();
             }
         }
     }
 
-
-
-    /** Méthode pour nettoyer après un pouvoir */
     private void finalizePower() {
         this.currentState = GameState.NORMAL;
         this.activePowerCard = null;
         this.firstSelectedCardIndex = null;
     }
 
-
     public boolean checkSnap(Player player, int cardIndex) {
-
         if (!snapEnabled || currentState != GameState.NORMAL) {
             System.out.println("Snap refusé : Manche en cours d'initialisation.");
             return false;
         }
-
+        if (board.getDiscardPile().isEmpty()) return false;
 
         if (cardIndex < 0 || cardIndex >= player.getHandSize()) return false;
         Card playerCard = player.getHand().get(cardIndex);
-        Card topDiscard = board.getDiscardPile().peek(); //regarde la carte du dessus
-
+        Card topDiscard = board.getDiscardPile().peek();
 
         if (playerCard.getRank() == topDiscard.getRank()) {
-
             player.getHand().remove(cardIndex);
-            board.addToDiscard(playerCard);     //va au sommet de la pile
+            board.addToDiscard(playerCard);
 
             System.out.println("SNAP ! " + player.getName() + " se débarrasse de son " + playerCard.getRank());
             if (gameEventListener != null) {
                 gameEventListener.onGameMessage("🔥 SNAP ! " + player.getName() + " est rapide !", "SUCCESS");
-                //force un rafraîchissement de la vue
                 gameEventListener.onPowerExecuted(playerCard, player, null);
             }
             return true;
         } else {
-
             System.out.println("RATÉ ! Pénalité pour " + player.getName());
 
             Card penalty = board.drawFromDeck();
@@ -394,7 +370,6 @@ public class GameManager {
         }
     }
 
-
     public void declareDeutsch(Player player) {
         if (deutschCaller != null) {
             System.out.println("Le Deutsch a déjà été appelé !");
@@ -405,71 +380,67 @@ public class GameManager {
             return;
         }
 
-
-        player.callDeutsch(); // Met hasCalledDeutsch à true dans l'objet Player
+        player.callDeutsch();
         this.deutschCaller = player;
-        this.isFinalTurn = true;
+        System.out.println("DEUTSCH ! " + player.getName() + " arrête la manche immédiatement.");
 
-        System.out.println("DEUTSCH ! " + player.getName() + " tente d'arrêter la manche.");
-
-
-        nextTurn();
+        // Passe directement en phase d'annonce (toutes les cartes révélées, vote rivière)
+        startAnnouncementPhase();
     }
 
-
-    //FIN DE JEU
+    // FIN DE JEU
     public void chechVictory() {
-        record PlayerScore(Player player, int score) {
-        }
+        record PlayerScore(Player player, int score) {}
         List<PlayerScore> scores = new ArrayList<>();
 
         for (Player p : players) {
-            int roundScore = PokerEvaluator.calculateFinalWeight(p.getHand(), board.getRiver());
+            // Utiliser la rivière seulement si le joueur a voté OUI (par défaut : oui)
+            boolean useRiver = riverChoices.getOrDefault(p.getName(), true);
+            List<Card> riverToUse = useRiver ? board.getRiver() : Collections.emptyList();
+
+            int roundScore = PokerEvaluator.calculateFinalWeight(p.getHand(), riverToUse);
             scores.add(new PlayerScore(p, roundScore));
+            p.setLastRoundScore(roundScore);
         }
 
         scores.sort((a, b) -> {
             if (a.score != b.score) return Integer.compare(a.score, b.score);
             return PokerEvaluator.compareEqualScores(a.player.getHand(), b.player.getHand()) == 1 ? -1 : 1;
-    });
+        });
         Player winner = scores.get(0).player;
 
-        if(deutschCaller != null && !deutschCaller.equals(winner)) {
-            System.out.println("DEUTSCH raté ! " + deutschCaller.getName() + " Penalité +10 points");
-            deutschCaller.addGamePoints(10); // MALUS
+        if (deutschCaller != null && !deutschCaller.equals(winner)) {
+            System.out.println("DEUTSCH raté ! " + deutschCaller.getName() + " Pénalité +10 points");
+            deutschCaller.setLastRoundScore(deutschCaller.getLastRoundScore() + 10);
+            deutschCaller.addGamePoints(10);
         }
 
-        int[] points  = {0,5,10,15};
+        // Points de classement fixes (0, 5, 10, 15)
+        int[] rankingPoints = {0, 5, 10, 15};
         for (int i = 0; i < scores.size(); i++) {
             Player p = scores.get(i).player;
-            int pointsToAssign = (i < points.length) ? points[i]: 15;
+            int pointsToAssign = (i < rankingPoints.length) ? rankingPoints[i] : 15;
             p.addGamePoints(pointsToAssign);
 
-            System.out.println((i + 1) + "er : " + p.getName() +
-                    " | Score: " + scores.get(i).score +
+            System.out.println((i + 1) + ". " + p.getName() +
+                    " | Score manche: " + scores.get(i).score +
                     " | Points gagnés: +" + pointsToAssign +
                     " | Total: " + p.getTotalGamePoints());
         }
 
         roundManager.evaluateAndAssignBonuses(players, board);
-        if (gameEventListener != null) {
-            List<Player> rankedPlayers = scores.stream()
-                    .map(PlayerScore::player)
-                    .toList();
 
+        if (gameEventListener != null) {
+            List<Player> rankedPlayers = scores.stream().map(PlayerScore::player).toList();
             gameEventListener.onRoundEnded(rankedPlayers);
         }
-
     }
-
 
     public void endGame() {
         if (players.isEmpty()) return;
         for (Player player : players) {
-            int scorePlayer = player.getTotalGamePoints();
-
-            System.out.println( "Player : " + player.getName() +
-                    " | Score total : " + scorePlayer);
+            System.out.println("Player : " + player.getName() +
+                    " | Score total : " + player.getTotalGamePoints());
         }
         Player winner = players.stream()
                 .min((p1, p2) -> Integer.compare(p1.getTotalGamePoints(), p2.getTotalGamePoints()))
@@ -479,14 +450,10 @@ public class GameManager {
         if (gameEventListener != null) {
             gameEventListener.onGameEnded(winner);
         }
-        // Rajouter une vue de fin de partie avec les scores et un bouton pour recommencer une partie (à faire)
-        // Pour éviter que un round se relance après le round 4, on peut soit afficher un écran de fin de partie, soit proposer de recommencer une partie (à faire)
     }
 
     public void concludePowerVision() {
         finalizePower();
         nextTurn();
     }
-
-
 }

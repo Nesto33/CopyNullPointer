@@ -4,9 +4,11 @@ import fr.univ.riverdeutsch.model.Board;
 import fr.univ.riverdeutsch.model.Card;
 import fr.univ.riverdeutsch.model.Player;
 
+import java.io.Serializable;
 import java.util.List;
 
-public class RoundManager {
+public class RoundManager implements Serializable {
+    private static final long serialVersionUID = 1L;
 
     /** Nettoie le plateau et les mains des joueurs pour une nouvelle manche */
     public void resetForNewRound(Board board, List<Player> players) {

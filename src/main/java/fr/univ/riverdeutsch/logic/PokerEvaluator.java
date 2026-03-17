@@ -1,12 +1,14 @@
 package fr.univ.riverdeutsch.logic;
 
 import fr.univ.riverdeutsch.model.Card;
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.*;
 import java.util.stream.Collectors;
 
-public class PokerEvaluator {
+public class PokerEvaluator implements Serializable {
+    private static final long serialVersionUID = 1L;
 
     public static int calculateFinalWeight(List<Card> hand, List<Card> river) {
         if (hand.isEmpty()) return 0;

@@ -2,10 +2,13 @@ package fr.univ.riverdeutsch.model;
 
 import fr.univ.riverdeutsch.logic.PokerEvaluator;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 
-public class Player {
+public class Player implements Serializable {
+    private static final long serialVersionUID = 1L;
+
     private final String name;
     private final List<Card> hand;
     private boolean hasCalledDeutsch;
@@ -13,6 +16,7 @@ public class Player {
 
     private boolean isProtected = false;
     private int totalGamePoints = 0;
+    private int lastRoundScore = 0;
 
 
     public Player(String name){
@@ -79,7 +83,13 @@ public class Player {
         return this.nextRoundBonus;
     }
 
+    public int getLastRoundScore() {
+        return this.lastRoundScore;
+    }
 
+    public void setLastRoundScore(int score) {
+        this.lastRoundScore = score;
+    }
 
     @Override
     public String toString() {

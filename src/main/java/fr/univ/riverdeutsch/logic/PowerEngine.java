@@ -3,11 +3,13 @@ package fr.univ.riverdeutsch.logic;
 import fr.univ.riverdeutsch.model.Board;
 import fr.univ.riverdeutsch.model.Card;
 import fr.univ.riverdeutsch.model.Player;
+import java.io.Serializable;
 import java.util.Collections;
 import java.util.List;
 
 
-public class PowerEngine {
+public class PowerEngine implements Serializable {
+    private static final long serialVersionUID = 1L;
 
     /** 7-8 : Voir une carte de la Rivière */
     public List<Card> applyPeekRiverPower(Board board, int riverIndex) {

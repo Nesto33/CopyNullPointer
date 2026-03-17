@@ -1,96 +1,85 @@
 package fr.univ.riverdeutsch;
 
-import fr.univ.riverdeutsch.controller.GameEventListener;
-import fr.univ.riverdeutsch.model.Card;
-import fr.univ.riverdeutsch.model.Player;
+import fr.univ.riverdeutsch.network.GameClient;
+import fr.univ.riverdeutsch.network.GameMessage;
 import fr.univ.riverdeutsch.view.LaunchView;
 import fr.univ.riverdeutsch.view.MenuView;
-import fr.univ.riverdeutsch.view.RulesView;
+import fr.univ.riverdeutsch.view.GameView;
+import fr.univ.riverdeutsch.controller.GameManager;
+import fr.univ.riverdeutsch.model.Player;
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.stage.Stage;
 import javafx.scene.Scene;
 
-import java.util.List;
-import java.util.Map;
-
-public class Main extends Application implements GameEventListener {
-
-    private Scene scene;
-    private MenuView menuView;
-    private RulesView rulesView;
+public class Main extends Application {
+    private GameClient gameClient; // Stockage de la connexion active
 
     @Override
     public void start(Stage primaryStage) throws Exception {
         primaryStage.setTitle("NULL POINTER");
 
-        // Créer les vues
-        this.menuView = new MenuView(
-                () -> System.out.println("Action Options..."),
-                () -> {
-                    if (this.rulesView == null) {
-                        this.rulesView = new RulesView();
-                        this.rulesView.setGameEventListener(this);
-                    }
-                    this.scene.setRoot(this.rulesView);
-                },
-                () -> System.out.println("Action Profile...")
-        );
+        // On initialise une scène vide au départ
+        Scene scene = new Scene(new javafx.scene.layout.Region(), 1280, 720);
 
+        // On crée la vue de lancement (Login)
         LaunchView launchView = new LaunchView(() -> {
-            // Quand on clique sur "EXECUTE", on change le contenu de la scène pour le menu
-            this.scene.setRoot(this.menuView);
+            
+            // RÉSEAU : On récupère l'instance du client créée lors du Login
+            this.gameClient = ((LaunchView)scene.getRoot()).getGameClient();
+            String playerName = ((LaunchView)scene.getRoot()).getPlayerName();
+
+            // ÉCOUTEUR RÉSEAU : Si le serveur envoie le plateau, on change de vue
+            if (gameClient != null) {
+                gameClient.setMessageHandler(message -> {
+                    if ("UPDATE_BOARD".equals(message.getAction()) || "GAME_STARTED".equals(message.getAction())) {
+                        Platform.runLater(() -> {
+                            GameManager manager = (GameManager) message.getPayload();
+                            Player local = null;
+                            for (Player p : manager.getPlayers()) {
+                                if (p.getName().equals(playerName)) {
+                                    local = p;
+                                    break;
+                                }
+                            }
+                            if (local != null) {
+                                GameView gameTable = new GameView(manager, local, gameClient);
+                                scene.setRoot(gameTable);
+                            }
+                        });
+                    }
+                });
+            }
+
+            // Création du MenuView avec le 5ème paramètre pour démarrer le match
+            MenuView menuView = new MenuView(
+                () -> System.out.println("Action Options..."),
+                () -> System.out.println("Action Rules..."),
+                () -> System.out.println("Action Profile..."),
+                () -> {
+                    // ACTION DU LOBBY : On envoie enfin le signal au serveur
+                    if (gameClient != null) {
+                        System.out.println("[RÉSEAU] Envoi du signal CONNECT pour " + playerName);
+                        gameClient.send(new GameMessage("CONNECT", playerName));
+                    }
+                },
+                () -> {
+                    // NOUVELLE ACTION : Bouton "Démarrer la partie"
+                    if (gameClient != null) {
+                        System.out.println("[RÉSEAU] Demande de démarrage du match !");
+                        gameClient.send(new GameMessage("START_MATCH", playerName));
+                    }
+                }
+            );
+            scene.setRoot(menuView);
         });
 
-        // Créer la scène principale une seule fois et définir le contenu initial
-        this.scene = new Scene(launchView, 1280, 720);
-
-        primaryStage.setScene(this.scene);
+        scene.setRoot(launchView);
+        primaryStage.setScene(scene);
         primaryStage.show();
     }
 
     public static void main(String[] args) {
         launch(args);
-    }
-
-    @Override
-    public void onTurnChanged(Player newPlayer) {
-        // Non utilisé dans ce contexte
-    }
-
-    @Override
-    public void onRoundStarted(int roundNumber, Map<Player, List<Card>> cardsToReveal) {
-        // Non utilisé dans ce contexte
-    }
-
-    @Override
-    public void onRoundEnded(List<Player> rankedPlayers) {
-        // Non utilisé dans ce contexte
-    }
-
-    @Override
-    public void onGameEnded(Player winner) {
-        // Non utilisé dans ce contexte
-    }
-
-    @Override
-    public void onGameMessage(String message, String type) {
-        // Non utilisé dans ce contexte
-    }
-
-    @Override
-    public void onPowerExecuted(Card card, Player source, Player target) {
-        // Non utilisé dans ce contexte
-    }
-
-    @Override
-    public void onCardsRevealed(List<Card> cards) {
-        // Non utilisé dans ce contexte
-    }
-
-    @Override
-    public void onBackToMenu() {
-        if (this.scene != null && this.menuView != null) {
-            this.scene.setRoot(this.menuView);
-        }
     }
 }

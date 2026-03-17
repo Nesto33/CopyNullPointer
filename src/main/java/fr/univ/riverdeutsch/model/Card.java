@@ -1,6 +1,11 @@
 package fr.univ.riverdeutsch.model;
 
-public class Card {
+import java.io.Serializable;
+import java.util.Objects;
+
+public class Card implements Serializable {
+    private static final long serialVersionUID = 1L;
+
     private final int rank;
     private final String suit;
     private boolean isFaceUp;
@@ -10,7 +15,7 @@ public class Card {
         PEEK_RIVER,     // 7, 8 : Voir Rivière
         PEEK_OPPONENT,  // 9, 10 : Voir Adversaire
         SWAP,           // Valet : Échanger
-        PEEK,      // Dame : Voir son jeu
+        PEEK,           // Dame : Voir son jeu
         ATTACK          // As : Attaque
     }
 
@@ -19,14 +24,11 @@ public class Card {
     public static final String PIQUE = "Club";
     public static final String TREFLE = "Clover";
 
-
     public Card(int rank, String suit){
         this.rank = rank;
         this.suit = suit;
         this.isFaceUp = false;
     }
-
-
 
     public int getRank(){
         return this.rank;
@@ -69,7 +71,6 @@ public class Card {
         isFaceUp = faceUp;
     }
 
-
     // Potentiellement à supprimer
     public Card getRandomCard(){
         int randomRank = (int) ((Math.random() *13)+1);
@@ -87,7 +88,6 @@ public class Card {
         else return Power.NONE;
     }
 
-
     @Override
     public String toString(){
         String valueStr;
@@ -100,5 +100,16 @@ public class Card {
         return valueStr + " of " + suit;
     }
 
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || getClass() != o.getClass()) return false;
+        Card card = (Card) o;
+        return rank == card.rank && suit.equals(card.suit);
+    }
 
+    @Override
+    public int hashCode() {
+        return Objects.hash(rank, suit);
+    }
 }

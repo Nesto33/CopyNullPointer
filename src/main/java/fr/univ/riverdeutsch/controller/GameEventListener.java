@@ -22,6 +22,4 @@ public interface GameEventListener {
 
     void onPowerExecuted(Card card, Player source, Player target);
     void onCardsRevealed(List<Card> cards);
-
-    void onBackToMenu();
 }

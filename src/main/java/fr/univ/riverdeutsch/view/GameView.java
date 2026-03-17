@@ -4,7 +4,10 @@ import fr.univ.riverdeutsch.controller.GameEventListener;
 import fr.univ.riverdeutsch.model.Player;
 import fr.univ.riverdeutsch.controller.GameManager;
 import fr.univ.riverdeutsch.model.Card;
+import fr.univ.riverdeutsch.network.GameClient;
+import fr.univ.riverdeutsch.network.GameMessage;
 import javafx.animation.*;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
@@ -17,15 +20,20 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class GameView extends BorderPane implements GameEventListener {
-    private final GameManager gameManager;
-    private final Player localPlayer;
-    private final List<Card> temporaryKnowledge = new ArrayList<>();
+    // Retrait du 'final' pour permettre la mise à jour réseau
+    private GameManager gameManager;
+    private Player localPlayer;
+    
+    private final List<Transition> activeAnimations = new ArrayList<>();
+    
     private boolean canDraw = false; // Indique si le joueur peut piocher (affecte l'état du bouton de pioche)
     private PauseTransition snapWindowTransition;
+    private final GameClient gameClient;
 
-    public GameView(GameManager gameManager, Player localPlayer) {
+    public GameView(GameManager gameManager, Player localPlayer, GameClient gameClient) {
         this.gameManager = gameManager;
         this.localPlayer = localPlayer;
+        this.gameClient = gameClient; 
 
         // Configuration visuelle de base
         this.getStylesheets().add(getClass().getResource("/css/null-pointer.css").toExternalForm());
@@ -35,46 +43,66 @@ public class GameView extends BorderPane implements GameEventListener {
 
         this.gameManager.setGameEventListener(this);
 
+        // --- RÉSEAU --- : Branchement de la vue sur le flux de messages du client
+        if (this.gameClient != null) {
+            this.gameClient.setMessageHandler(message -> {
+                Platform.runLater(() -> processServerMessage(message));
+            });
+        }
+
         renderBoard();
+    }
+
+    private void processServerMessage(GameMessage msg) {
+        String action = msg.getAction();
+        
+        if ("UPDATE_BOARD".equals(action) || "GAME_STARTED".equals(action) || "ROUND_ENDED".equals(action)) {
+            this.gameManager = (GameManager) msg.getPayload();
+            this.gameManager.setGameEventListener(this);
+            
+            for (Player p : this.gameManager.getPlayers()) {
+                if (p.getName().equals(this.localPlayer.getName())) {
+                    this.localPlayer = p;
+                    break;
+                }
+            }
+            renderBoard();
+
+            if ("GAME_STARTED".equals(action)) {
+                onGameMessage("LA PARTIE COMMENCE !", "SUCCESS");
+            } else if ("ROUND_ENDED".equals(action)) {
+                // On trie les joueurs par leur score total cumulé (le plus petit gagne)
+                List<Player> sortedPlayers = new ArrayList<>(this.gameManager.getPlayers());
+                sortedPlayers.sort((a, b) -> Integer.compare(a.getTotalGamePoints(), b.getTotalGamePoints()));
+                onRoundEnded(sortedPlayers);
+            }
+        }
     }
 
     @Override
     public void onTurnChanged(Player newPlayer) {
         this.canDraw = false;
-
         if (snapWindowTransition != null) {
-            snapWindowTransition.stop(); // annule l'ancien timer
+            snapWindowTransition.stop(); 
         }
         renderBoard();
-
-        // 3. On affiche un message d'info (optionnel)
         onGameMessage("Tour de " + newPlayer.getName(), "INFO");
 
         // 4. On crée la "Fenêtre de Snap" (le délai dont parlait ton commentaire)
         // C'est ce délai qui permet aux joueurs de voir ce qui vient de se passer
         PauseTransition snapWindow = new PauseTransition(Duration.seconds(2));
-
         snapWindow.setOnFinished(e -> {
-            // Une fois le délai fini, on autorise la pioche seulement si on n'attend pas un pouvoir
             if (gameManager.getCurrentState() == GameManager.GameState.NORMAL) {
                 this.canDraw = true;
                 renderBoard();
-                System.out.println("La fenêtre de Snap est finie, " + newPlayer.getName() + " peut piocher.");
-
-                // On peut ajouter un petit effet visuel sur le Deck ici
-                //deckView.setOpacity(1.0);
             }
         });
-
         snapWindow.play();
     }
 
     @Override
     public void onRoundStarted(int roundNumber, java.util.Map<Player, List<Card>> cardsToReveal) {
-        renderBoard();
-        if (cardsToReveal.containsKey(localPlayer)) {
-            showCardsTemporarily(cardsToReveal.get(localPlayer), 8.0);
-        }
+        renderBoard(); 
     }
 
     @Override
@@ -91,8 +119,6 @@ public class GameView extends BorderPane implements GameEventListener {
 
         for (int i = 0; i < rankedPlayers.size(); i++) {
             Player p = rankedPlayers.get(i);
-
-            // Conteneur pour une ligne de joueur
             HBox row = new HBox(30);
             row.setAlignment(Pos.CENTER);
             row.setStyle("-fx-background-color: rgba(255,255,255,0.05); -fx-padding: 10; -fx-background-radius: 10;");
@@ -100,31 +126,37 @@ public class GameView extends BorderPane implements GameEventListener {
             Label name = new Label((i + 1) + ". " + p.getName().toUpperCase());
             name.setStyle("-fx-text-fill: white; -fx-font-weight: bold; -fx-min-width: 150;");
 
-            // Bonus gagné (basé sur la main de Poker détectée)
+            // Le Pouvoir/Bonus lié à la main
             Label bonus = new Label("BONUS: " + p.getNextRoundBonus().getPowerUp());
-            bonus.setStyle("-fx-text-fill: #f1c40f; -fx-min-width: 200;");
+            bonus.setStyle("-fx-text-fill: #f1c40f; -fx-min-width: 200; -fx-font-size: 14px;");
 
-            // Points de classement (0, 5, 10 ou 15)
-            Label pts = new Label("SCORE TOTAL: " + p.getTotalGamePoints() + " pts");
-            pts.setStyle("-fx-text-fill: #00ffff;");
+            // Score de la manche indépendante
+            Label roundPts = new Label("SCORE MANCHE: " + p.getLastRoundScore() + " pts");
+            roundPts.setStyle("-fx-text-fill: #f1c40f;");
 
-            row.getChildren().addAll(name, bonus, pts);
+            // Score Cumulé de la partie
+            Label totalPts = new Label("CUMUL: " + p.getTotalGamePoints() + " pts");
+            totalPts.setStyle("-fx-text-fill: #00ffff;");
+
+            row.getChildren().addAll(name, bonus, roundPts, totalPts);
             table.getChildren().add(row);
         }
 
         Button nextBtn = new Button("COMMENCER LA MANCHE SUIVANTE");
         nextBtn.getStyleClass().add("menu-btn");
         nextBtn.setOnAction(e -> {
-            gameManager.startNewRound();
+            if (gameClient != null) {
+                gameClient.send(new GameMessage("START_NEW_ROUND", localPlayer.getName()));
+            } else {
+                gameManager.startNewRound();
+            }
         });
 
         scoreOverlay.getChildren().addAll(title, table, nextBtn);
-
         if (this.getCenter() instanceof StackPane root) {
             root.getChildren().add(scoreOverlay);
         }
     }
-
 
     @Override
     public void onGameEnded(Player winner) {
@@ -141,7 +173,6 @@ public class GameView extends BorderPane implements GameEventListener {
 
         victoryOverlay.getChildren().addAll(winLabel, exitBtn);
 
-
         if (this.getCenter() instanceof StackPane root) {
             root.getChildren().add(victoryOverlay);
         }
@@ -151,19 +182,13 @@ public class GameView extends BorderPane implements GameEventListener {
     public void onGameMessage(String message, String type) {
         // 1. Création du Label
         Label notification = new Label(message.toUpperCase());
-
-        // 2. Style dynamique selon le type
         String style = "-fx-font-family: 'Metal Slug'; -fx-font-size: 24px; -fx-padding: 20; -fx-background-radius: 10; ";
 
         switch (type) {
-            case "WARNING" -> // GOD MOD
-                    style += "-fx-text-fill: #f1c40f; -fx-background-color: rgba(241, 196, 15, 0.2); -fx-border-color: #f1c40f; -fx-border-width: 2;";
-            case "SUCCESS" -> // BOUCLIER
-                    style += "-fx-text-fill: #00ffff; -fx-background-color: rgba(0, 255, 255, 0.2); -fx-border-color: #00ffff; -fx-border-width: 2;";
-            case "INFO" ->    // SWAP / ACTIONS
-                    style += "-fx-text-fill: #ffffff; -fx-background-color: rgba(255, 255, 255, 0.1); -fx-border-color: #ffffff; -fx-border-width: 1;";
-            default ->
-                    style += "-fx-text-fill: white; -fx-background-color: rgba(0, 0, 0, 0.7);";
+            case "WARNING" -> style += "-fx-text-fill: #f1c40f; -fx-background-color: rgba(241, 196, 15, 0.2); -fx-border-color: #f1c40f; -fx-border-width: 2;";
+            case "SUCCESS" -> style += "-fx-text-fill: #00ffff; -fx-background-color: rgba(0, 255, 255, 0.2); -fx-border-color: #00ffff; -fx-border-width: 2;";
+            case "INFO" -> style += "-fx-text-fill: #ffffff; -fx-background-color: rgba(255, 255, 255, 0.1); -fx-border-color: #ffffff; -fx-border-width: 1;";
+            default -> style += "-fx-text-fill: white; -fx-background-color: rgba(0, 0, 0, 0.7);";
         }
 
         notification.setStyle(style);
@@ -175,7 +200,6 @@ public class GameView extends BorderPane implements GameEventListener {
             StackPane.setAlignment(notification, Pos.CENTER);
 
             // 4. Séquence d'animation
-            // Apparition (Zoom + FadeIn)
             ScaleTransition pulseIn = new ScaleTransition(Duration.seconds(0.3), notification);
             pulseIn.setFromX(0); pulseIn.setFromY(0);
             pulseIn.setToX(1.1); pulseIn.setToY(1.1);
@@ -194,7 +218,6 @@ public class GameView extends BorderPane implements GameEventListener {
             // Lancement de la séquence
             new ParallelTransition(pulseIn, fadeIn).play();
 
-            // On enchaîne le reste après
             SequentialTransition sequence = new SequentialTransition(stay, fadeOut);
             sequence.play();
         }
@@ -202,18 +225,17 @@ public class GameView extends BorderPane implements GameEventListener {
 
     @Override
     public void onPowerExecuted(Card card, Player source, Player target) {
-        System.out.println("Animation du pouvoir : " + card.getPower() + " de " + source.getName());
         if (gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET) {
             String instruction = switch (card.getPower()) {
                 case PEEK_RIVER -> "CHOISISSEZ UNE CARTE DE LA RIVIÈRE À REGARDER";
                 case PEEK_OPPONENT -> "CHOISISSEZ LA CARTE D'UN ADVERSAIRE À REGARDER";
-                case PEEK -> "CHOISISSEZ UNE CARTE (RIVIÈRE OU ADVERSAIRE) À REGARDER";
+                case PEEK -> "CHOISISSEZ L'UNE DE VOS CARTES À REGARDER";
                 case SWAP -> "CHOISISSEZ D'ABORD UNE DE VOS CARTES, PUIS CELLE D'UN ADVERSAIRE";
                 case ATTACK -> "CHOISISSEZ UN ADVERSAIRE À ATTAQUER";
                 default -> null;
             };
             if (instruction != null) {
-                onGameMessage(instruction, "INFO"); // augmenter le stay à 8s dans onGameMessage
+                onGameMessage(instruction, "INFO"); 
             }
         }
         if (this.getCenter() instanceof StackPane root) {
@@ -226,44 +248,17 @@ public class GameView extends BorderPane implements GameEventListener {
                 shake.play();
             }
         }
-
-    }
-
-
-    @Override
-    public void onCardsRevealed(List<Card> cards) {
-        onGameMessage("VISION ACTIVÉE ! LE TOUR PASSE DANS 5 SECONDES.", "INFO");
-
-        temporaryKnowledge.clear();
-        temporaryKnowledge.addAll(cards);
-        renderBoard();
-        PauseTransition visionTimer = new PauseTransition(Duration.seconds(5));
-        visionTimer.setOnFinished(e -> {
-            temporaryKnowledge.clear();
-            gameManager.concludePowerVision();
-
-        });
-        visionTimer.play();
     }
 
     @Override
-    public void onBackToMenu() {
-        // La vue principale du jeu n'initie pas cette action,
-        // mais doit implémenter la méthode pour respecter le contrat de l'interface.
-    }
-
-
-
-
-
-
-
-
-
-
-
+    public void onCardsRevealed(List<Card> cards) { }
 
     public void renderBoard() {
+        for (Transition t : activeAnimations) {
+            t.stop();
+        }
+        activeAnimations.clear();
+
         this.getChildren().clear();
 
         // 1. Couche du plateau de jeu
@@ -283,7 +278,9 @@ public class GameView extends BorderPane implements GameEventListener {
 
         // 4. Overlay de la carte piochée
         Card pending = gameManager.getPendingCard();
-        if (pending != null) {
+        boolean isMyTurn = gameManager.getCurrentPlayer() != null && gameManager.getCurrentPlayer().getName().equals(localPlayer.getName());
+        
+        if (pending != null && isMyTurn) {
             rootContainer.getChildren().add(createPendingCardOverlay(pending));
         }
 
@@ -315,8 +312,12 @@ public class GameView extends BorderPane implements GameEventListener {
         discardBtn.getStyleClass().add("menu-btn");
         discardBtn.setStyle("-fx-border-color: #e74c3c; -fx-font-size: 14px;");
         discardBtn.setOnAction(e -> {
-            gameManager.discardPendingCard();
-            renderBoard();
+            if (gameClient != null) {
+                gameClient.send(new GameMessage("DISCARD_PENDING", localPlayer.getName()));
+            } else {
+                gameManager.discardPendingCard();
+                renderBoard();
+            }
         });
 
         content.getChildren().addAll(title, cv, instruction, discardBtn);
@@ -328,7 +329,7 @@ public class GameView extends BorderPane implements GameEventListener {
 
     private void setupOpponents(BorderPane board) {
         List<Player> opponents = gameManager.getPlayers().stream()
-                .filter(p -> !p.equals(localPlayer))
+                .filter(p -> !p.getName().equals(localPlayer.getName()))
                 .toList();
 
         if (opponents.size() >= 1) {
@@ -367,38 +368,66 @@ public class GameView extends BorderPane implements GameEventListener {
         // Taille des cartes (plus grandes pour le joueur local)
         double cardWidth = isLocal ? 150 : 80;
 
+        List<Card> authorizedCards = gameManager.getVisibleCardsMap().get(localPlayer.getName());
+
         for (Card card : player.getHand()) {
-            // Déterminer si la carte doit être visible
-            boolean shouldShow = card.isFaceUp() ||  temporaryKnowledge.contains(card);
+            
+            boolean shouldShow = card.isFaceUp() || (authorizedCards != null && authorizedCards.contains(card));
 
             CardView2 cv = new CardView2(card, shouldShow);
             cv.setCardSize(cardWidth);
 
             // --- GESTIONNAIRE DE CLIC UNIQUE (Blindé) ---
             cv.setOnMouseClicked(e -> {
-                // CAS 1 : On est en mode "Pouvoir" (Le Manager attend une cible)
-                // Ce clic fonctionne sur n'importe quelle carte (la mienne ou celle d'un autre)
-                if (gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET) {
-                    int playerIdx = gameManager.getPlayers().indexOf(player);
+                boolean isMyTurn = gameManager.getCurrentPlayer() != null && gameManager.getCurrentPlayer().getName().equals(localPlayer.getName());
+
+                if (isLocal) {
                     int cardIdx = player.getHand().indexOf(card);
 
-                    System.out.println("Cible choisie : Joueur " + playerIdx + ", Carte " + cardIdx);
-                    gameManager.handleTargetSelected(playerIdx, cardIdx, null);
-                    //renderBoard(); // On redessine pour voir le résultat (ex: échange ou vision)
-                }
-
-                // CAS 2 : Échange standard (Uniquement sur mes cartes à moi)
-                else if (isLocal && gameManager.getPendingCard() != null) {
-                    handleCardClick(card);
+                    // 1. Cible pour un pouvoir (doit être mon tour)
+                    if (gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET) {
+                        if (!isMyTurn) return; 
+                        int playerIdx = gameManager.getPlayers().indexOf(player);
+                        if (gameClient != null) {
+                            gameClient.send(new GameMessage("POWER_TARGET_PLAYER", new int[]{playerIdx, cardIdx}));
+                        } else {
+                            gameManager.handleTargetSelected(playerIdx, cardIdx, null);
+                        }
+                    }
+                    // 2. Échange avec une carte piochée (doit être mon tour)
+                    else if (isMyTurn && gameManager.getPendingCard() != null) {
+                        handleCardClick(card);
+                    }
+                    // 3. TENTATIVE DE SNAP (Peut être fait N'IMPORTE QUAND, même si ce n'est pas mon tour !)
+                    else if (gameManager.getCurrentState() == GameManager.GameState.NORMAL && gameManager.getPendingCard() == null) {
+                        if (gameClient != null) {
+                            gameClient.send(new GameMessage("ATTEMPT_SNAP", new Object[]{localPlayer.getName(), cardIdx}));
+                        } else {
+                            gameManager.checkSnap(localPlayer, cardIdx);
+                            renderBoard();
+                        }
+                    }
+                } 
+                else {
+                    if (gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET) {
+                        if (!isMyTurn) return; // Seul le joueur actif peut cibler un adversaire
+                        int playerIdx = gameManager.getPlayers().indexOf(player);
+                        int cardIdx = player.getHand().indexOf(card);
+                        
+                        if (gameClient != null) {
+                            gameClient.send(new GameMessage("POWER_TARGET_PLAYER", new int[]{playerIdx, cardIdx}));
+                        } else {
+                            gameManager.handleTargetSelected(playerIdx, cardIdx, null);
+                        }
+                    }
                 }
             });
 
             // --- EFFETS VISUELS POUR LE JOUEUR LOCAL ---
-
             boolean isPowerWaiting = gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET;
             Card activePowerCard = gameManager.getActivePowerCard();
             Card.Power activePower = (isPowerWaiting && activePowerCard != null) ? activePowerCard.getPower() : null;
-            boolean isSelf = player.equals(localPlayer);
+            boolean isSelf = player.getName().equals(localPlayer.getName());
             boolean isOpponent = !isSelf;
 
             boolean isTargetable = false;
@@ -406,15 +435,14 @@ public class GameView extends BorderPane implements GameEventListener {
                 isTargetable = switch (activePower) {
                     case PEEK_OPPONENT -> isOpponent;
                     case ATTACK        -> isOpponent;
-                    case SWAP          -> true; // propre main (étape 1) + adversaires (étape 2)
-                    case PEEK          -> isOpponent; // rivière gérée dans createCenterArea
+                    case SWAP          -> true; 
+                    case PEEK          -> isSelf; 
                     default            -> false;
                 };
             }
             if (isTargetable) {
                 applyPowerTargetGlow(cv);
             } else if (isLocal && gameManager.getPendingCard() != null) {
-                // Effet existant carte piochée
                 cv.setStyle("-fx-effect: dropshadow(gaussian, #00ffff, 20, 0.6, 0, 0); -fx-cursor: hand;");
                 FadeTransition pulse = new FadeTransition(Duration.seconds(0.6), cv);
                 pulse.setFromValue(1.0);
@@ -422,6 +450,7 @@ public class GameView extends BorderPane implements GameEventListener {
                 pulse.setCycleCount(FadeTransition.INDEFINITE);
                 pulse.setAutoReverse(true);
                 pulse.play();
+                activeAnimations.add(pulse); 
             } else if (isLocal) {
                 setupHoverEffect(cv);
             }
@@ -453,24 +482,35 @@ public class GameView extends BorderPane implements GameEventListener {
 
         HBox riverBox = new HBox(15);
         riverBox.setAlignment(Pos.CENTER);
+
+        List<Card> authorizedCards = gameManager.getVisibleCardsMap().get(localPlayer.getName());
+
         for (Card card : gameManager.getBoard().getRiver()) {
-            boolean shouldShow = card.isFaceUp() || temporaryKnowledge.contains(card);
+            boolean shouldShow = card.isFaceUp() || (authorizedCards != null && authorizedCards.contains(card));
+            
             CardView2 cv = new CardView2(card, shouldShow);
             cv.setCardSize(100);
 
             boolean isPowerWaiting = gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET;
             if (isPowerWaiting && gameManager.getActivePowerCard() != null) {
                 Card.Power p = gameManager.getActivePowerCard().getPower();
-                if (p == Card.Power.PEEK_RIVER || p == Card.Power.PEEK) {
+                if (p == Card.Power.PEEK_RIVER) {
                     applyPowerTargetGlow(cv);
                 }
             }
 
             cv.setOnMouseClicked(e -> {
+                boolean isMyTurn = gameManager.getCurrentPlayer() != null && gameManager.getCurrentPlayer().getName().equals(localPlayer.getName());
+                if (!isMyTurn) return;
+
                 if (gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET) {
                     int riverIndex = gameManager.getBoard().getRiver().indexOf(card);
-                    gameManager.handleTargetSelected(null, null, riverIndex);
-                    //renderBoard();
+                    
+                    if (gameClient != null) {
+                        gameClient.send(new GameMessage("POWER_TARGET_RIVER", riverIndex));
+                    } else {
+                        gameManager.handleTargetSelected(null, null, riverIndex);
+                    }
                 }
             });
             riverBox.getChildren().add(cv);
@@ -481,30 +521,32 @@ public class GameView extends BorderPane implements GameEventListener {
         HBox pilesBox = new HBox(60);
         pilesBox.setAlignment(Pos.CENTER);
 
-        boolean isMyTurn = gameManager.getCurrentPlayer().equals(localPlayer);
-        boolean drawAuthorized = this.canDraw
-                && isMyTurn
+        boolean isMyTurn = gameManager.getCurrentPlayer() != null && gameManager.getCurrentPlayer().getName().equals(localPlayer.getName());
+        boolean drawAuthorized = isMyTurn
                 && gameManager.getPendingCard() == null
                 && gameManager.getCurrentState() == GameManager.GameState.NORMAL;
 
         Label piocheLabel = new Label("PIOCHE (" + gameManager.getBoard().getDeckSize() + ")");
         piocheLabel.getStyleClass().add("pile-label");
+        
         // Pioche
         VBox deckBox = new VBox(5, piocheLabel, new CardView2(null, false));
         deckBox.setAlignment(Pos.CENTER);
 
-
         if (drawAuthorized) {
             deckBox.setStyle("-fx-cursor: hand; -fx-effect: dropshadow(gaussian, #00ffff, 15, 0.5, 0, 0);");
             deckBox.setOnMouseClicked(e -> {
-                gameManager.playerDrawsFromDeck(localPlayer);
-                renderBoard();
+                if (gameClient != null) {
+                    gameClient.send(new GameMessage("PLAYER_DRAW", localPlayer.getName()));
+                } else {
+                    gameManager.playerDrawsFromDeck(localPlayer);
+                    renderBoard();
+                }
             });
         } else {
             deckBox.setOpacity(0.5);
             deckBox.setOnMouseClicked(e -> {
-                // message si le joueur clique alors que c'est bloqué
-                if (gameManager.getCurrentPlayer().equals(localPlayer)) {
+                if (isMyTurn) {
                     onGameMessage("PATIENTEZ... (FENÊTRE DE SNAP)", "INFO");
                 }
             });
@@ -527,7 +569,7 @@ public class GameView extends BorderPane implements GameEventListener {
         AnchorPane anchor = new AnchorPane();
         anchor.setPickOnBounds(false);
 
-        boolean isMyTurn = gameManager.getCurrentPlayer().equals(localPlayer);
+        boolean isMyTurn = gameManager.getCurrentPlayer() != null && gameManager.getCurrentPlayer().getName().equals(localPlayer.getName());
         boolean hasPending = gameManager.getPendingCard() != null;
         boolean powerActive = gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET;
 
@@ -536,17 +578,68 @@ public class GameView extends BorderPane implements GameEventListener {
                 deutschBtn.getStyleClass().add("menu-btn");
                 deutschBtn.setStyle("-fx-border-color: #ff00ff; -fx-font-size: 16px;");
                 deutschBtn.setOnAction(e -> {
-                    gameManager.declareDeutsch(localPlayer);
-                    renderBoard();
+                    if (gameClient != null) {
+                        gameClient.send(new GameMessage("CALL_DEUTSCH", localPlayer.getName()));
+                    } else {
+                        gameManager.declareDeutsch(localPlayer);
+                        renderBoard();
+                    }
                 });
 
                 AnchorPane.setBottomAnchor(deutschBtn, 30.0);
                 AnchorPane.setRightAnchor(deutschBtn, 30.0);
                 anchor.getChildren().add(deutschBtn);
+        }
 
+        // NOUVEAU : HUD de la Phase d'Annonce
+        if (gameManager.getCurrentState() == GameManager.GameState.ANNOUNCEMENT) {
+            if (!gameManager.getRiverChoices().containsKey(localPlayer.getName())) {
+                VBox choiceBox = new VBox(10);
+                choiceBox.setAlignment(Pos.CENTER);
+                choiceBox.setStyle("-fx-background-color: rgba(0,0,0,0.8); -fx-padding: 20; -fx-background-radius: 10; -fx-border-color: #f1c40f; -fx-border-width: 2;");
+                
+                Label lbl = new Label("VOULEZ-VOUS UTILISER LA RIVIÈRE ?");
+                lbl.setStyle("-fx-text-fill: white; -fx-font-size: 18px; -fx-font-family: 'Metal Slug';");
+
+                HBox btns = new HBox(20);
+                btns.setAlignment(Pos.CENTER);
+                
+                Button btnYes = new Button("OUI");
+                btnYes.getStyleClass().add("menu-btn");
+                btnYes.setStyle("-fx-border-color: #2ecc71; -fx-text-fill: #2ecc71;");
+                btnYes.setOnAction(e -> sendRiverChoice(true));
+
+                Button btnNo = new Button("NON");
+                btnNo.getStyleClass().add("menu-btn");
+                btnNo.setStyle("-fx-border-color: #e74c3c; -fx-text-fill: #e74c3c;");
+                btnNo.setOnAction(e -> sendRiverChoice(false));
+
+                btns.getChildren().addAll(btnYes, btnNo);
+                choiceBox.getChildren().addAll(lbl, btns);
+
+                AnchorPane.setBottomAnchor(choiceBox, 50.0);
+                AnchorPane.setLeftAnchor(choiceBox, 50.0);
+                anchor.getChildren().add(choiceBox);
+            } else {
+                Label waitLbl = new Label("EN ATTENTE DES AUTRES JOUEURS...");
+                waitLbl.setStyle("-fx-text-fill: yellow; -fx-font-size: 16px; -fx-font-family: 'Metal Slug'; -fx-background-color: rgba(0,0,0,0.8); -fx-padding: 10;");
+                AnchorPane.setBottomAnchor(waitLbl, 50.0);
+                AnchorPane.setLeftAnchor(waitLbl, 50.0);
+                anchor.getChildren().add(waitLbl);
+            }
         }
 
         return anchor;
+    }
+
+    // NOUVEAU : Envoi du choix de la rivière au serveur
+    private void sendRiverChoice(boolean choice) {
+        if (gameClient != null) {
+            gameClient.send(new GameMessage("RIVER_CHOICE", new Object[]{localPlayer.getName(), choice}));
+        } else {
+            gameManager.submitRiverChoice(localPlayer, choice);
+            renderBoard();
+        }
     }
 
     private void setupHoverEffect(CardView2 cv) {
@@ -578,27 +671,20 @@ public class GameView extends BorderPane implements GameEventListener {
         pulse.setAutoReverse(true);
         pulse.play();
 
-        cv.setUserData(pulse); // pour stopper proprement si besoin
+        activeAnimations.add(pulse); 
+        cv.setUserData(pulse); 
     }
 
     private void handleCardClick(Card card) {
-        if (gameManager.getPendingCard() != null && gameManager.getCurrentPlayer().equals(localPlayer)) {
+        if (gameManager.getPendingCard() != null && gameManager.getCurrentPlayer().getName().equals(localPlayer.getName())) {
             int index = localPlayer.getHand().indexOf(card);
-            gameManager.replaceCardWithPending(index);
-            renderBoard();
+            
+            if (gameClient != null) {
+                gameClient.send(new GameMessage("SWAP_PENDING_CARD", index));
+            } else {
+                gameManager.replaceCardWithPending(index);
+                renderBoard();
+            }
         }
-    }
-
-    public void showCardsTemporarily(List<Card> cards, double seconds) {
-        temporaryKnowledge.clear();
-        temporaryKnowledge.addAll(cards);
-        renderBoard();
-
-        PauseTransition delay = new PauseTransition(Duration.seconds(seconds));
-        delay.setOnFinished(event -> {
-            temporaryKnowledge.clear();
-            renderBoard();
-        });
-        delay.play();
     }
 }

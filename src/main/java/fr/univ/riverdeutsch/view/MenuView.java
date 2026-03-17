@@ -7,15 +7,16 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.*;
+import javafx.scene.Cursor;
 
 public class MenuView extends StackPane {
 
-    public MenuView(Runnable onOptionsAction, Runnable onRulesAction, Runnable onProfileAction) {
+    // NOUVEAU : Ajout du 5ème paramètre "onStartMatchAction"
+    public MenuView(Runnable onOptionsAction, Runnable onRulesAction, Runnable onProfileAction, Runnable onLobbyAction, Runnable onStartMatchAction) {
 
         MusicManager.playMusic();
         this.getStylesheets().add(getClass().getResource("/css/null-pointer.css").toExternalForm());
         this.getStyleClass().add("menu2-background");
-
 
         BorderPane mainLayout = new BorderPane();
 
@@ -23,6 +24,11 @@ public class MenuView extends StackPane {
         VBox leftButtons = new VBox(20);
         leftButtons.setAlignment(Pos.CENTER_LEFT);
         leftButtons.setPadding(new Insets(20));
+
+        // NOUVEAU : Bouton pour démarrer manuellement
+        Button startBtn = createMenuButton("DÉMARRER LA PARTIE");
+        startBtn.setStyle("-fx-border-color: #2ecc71; -fx-text-fill: #2ecc71; -fx-font-size: 18px;"); // Bouton vert bien visible
+        startBtn.setOnAction(e -> onStartMatchAction.run());
 
         Button optionsBtn = createMenuButton("OPTIONS");
         optionsBtn.setOnAction(e -> onOptionsAction.run());
@@ -33,8 +39,7 @@ public class MenuView extends StackPane {
         Button quitBtn = createMenuButton("QUIT");
         quitBtn.setOnAction(e -> System.exit(0));
 
-
-        leftButtons.getChildren().addAll(optionsBtn, rulesBtn, quitBtn);
+        leftButtons.getChildren().addAll(startBtn, optionsBtn, rulesBtn, quitBtn);
         mainLayout.setLeft(leftButtons);
 
         // Le button profil a modifié
@@ -48,7 +53,6 @@ public class MenuView extends StackPane {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         Button audioBtn = createMenuButton("AUDIO: ON");
-
 
         audioBtn.setOnAction(e -> {
             boolean isMuted = MusicManager.toggleMute();
@@ -64,28 +68,24 @@ public class MenuView extends StackPane {
         topBox.getChildren().addAll(profileBtn, spacer, audioBtn);
         mainLayout.setTop(topBox);
 
-
-
-
-
-        // lobbies : juste mis des string
+        // --- SECTION LOBBIES ---
         VBox lobbyPanel = new VBox(10);
         lobbyPanel.setPadding(new Insets(15));
-        lobbyPanel.getStyleClass().add("lobby-panel"); // Style à ajouter dans le CSS
+        lobbyPanel.getStyleClass().add("lobby-panel"); 
 
         Label lobbyTitle = new Label("SERVER BROWSER");
-        lobbyTitle.getStyleClass().add("lobby-title"); // Style à ajouter
+        lobbyTitle.getStyleClass().add("lobby-title"); 
 
         lobbyPanel.getChildren().add(lobbyTitle);
 
-        // lobbies fictifs
+        // Lobbies : on passe maintenant onLobbyAction à chaque entrée
         for (int i = 1; i <= 5; i++) {
-            lobbyPanel.getChildren().add(createLobbyEntry("LOBBY_" + i, (i % 4) + 1, "Partie Rapide"));
+            lobbyPanel.getChildren().add(createLobbyEntry("LOBBY_" + i, (i % 4) + 1, "Partie Rapide", onLobbyAction));
         }
 
         ScrollPane scrollPane = new ScrollPane(lobbyPanel);
         scrollPane.setFitToWidth(true);
-        scrollPane.getStyleClass().add("lobby-scroll-pane"); // Style à ajouter
+        scrollPane.getStyleClass().add("lobby-scroll-pane"); 
 
         mainLayout.setRight(scrollPane);
         
@@ -108,13 +108,20 @@ public class MenuView extends StackPane {
     private Button createMenuButton(String text) {
         Button btn = new Button(text);
         btn.getStyleClass().add("menu-btn");
-
         return btn;
     }
 
-    private VBox createLobbyEntry(String name, int players, String gameType) {
+    // Méthode modifiée pour accepter une action de clic
+    private VBox createLobbyEntry(String name, int players, String gameType, Runnable onCLick) {
         VBox entry = new VBox(2);
         entry.getStyleClass().add("lobby-entry");
+        entry.setCursor(Cursor.HAND); // Change le curseur pour montrer que c'est cliquable
+
+        // --- LOGIQUE DE CLIC ---
+        entry.setOnMouseClicked(e -> {
+            System.out.println("[UI] Tentative de connexion au " + name);
+            onCLick.run();
+        });
 
         Label nameLabel = new Label(name);
         nameLabel.getStyleClass().add("lobby-entry-name");

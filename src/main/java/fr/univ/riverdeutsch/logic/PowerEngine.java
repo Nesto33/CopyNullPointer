@@ -3,11 +3,12 @@ package fr.univ.riverdeutsch.logic;
 import fr.univ.riverdeutsch.model.Board;
 import fr.univ.riverdeutsch.model.Card;
 import fr.univ.riverdeutsch.model.Player;
+import java.io.Serializable;
 import java.util.Collections;
 import java.util.List;
 
-
-public class PowerEngine {
+public class PowerEngine implements Serializable {
+    private static final long serialVersionUID = 1L;
 
     /** 7-8 : Voir une carte de la Rivière */
     public List<Card> applyPeekRiverPower(Board board, int riverIndex) {
@@ -18,8 +19,7 @@ public class PowerEngine {
         return List.of(board.getRiver().get(riverIndex));
     }
 
-    /** 9-10 : Voir une carte d'un adversaire
-     * (peut aussi servir à regarder son propre jeu avec la dame --> apprl de la méthode) */
+    /** 9-10 : Voir une carte d'un adversaire */
     public List<Card> applyPeekOpponentPower(List<Player> players, int targetPlayerIndex, int targetCardIndex) {
         if (targetPlayerIndex < 0 || targetPlayerIndex >= players.size()) return Collections.emptyList();
 
@@ -30,17 +30,12 @@ public class PowerEngine {
         return List.of(target.getHand().get(targetCardIndex));
     }
 
-    /** Dame : Voir une carte */
-    public List<Card> applyPeekPower(List<Player> players, Board board, Integer targetPlayerIndex, Integer targetCardIndex, Integer riverIndex) {
-        if (riverIndex != null){
-            return applyPeekRiverPower(board, riverIndex);
+    /** Dame : Voir une de ses propres cartes */
+    public List<Card> applyPeekPower(Player currentPlayer, Integer targetCardIndex) {
+        if (currentPlayer == null || targetCardIndex == null || targetCardIndex < 0 || targetCardIndex >= currentPlayer.getHandSize()) {
+            return Collections.emptyList();
         }
-        //ici si le l'index du target c'est le currentplayer alors on regarde sa main sinon on regarde la main d'un adversaire
-        if (targetPlayerIndex != null && targetCardIndex != null){
-            return applyPeekOpponentPower(players, targetPlayerIndex, targetCardIndex);
-        }
-
-        return Collections.emptyList();
+        return List.of(currentPlayer.getHand().get(targetCardIndex));
     }
 
     /** Valet : Échange de cartes (Swap) */
@@ -80,7 +75,6 @@ public class PowerEngine {
             return Collections.emptyList();
         }
 
-
         if (board.isDeckEmpty()) {
             board.reshuffleDiscardIntoDeck();
         }
@@ -101,13 +95,11 @@ public class PowerEngine {
 
         if (card == null) return Collections.emptyList();
 
-
-
         Card.Power power = card.getPower();
         return switch (power) {
             case PEEK_RIVER -> applyPeekRiverPower(board, riverIndex);
             case PEEK_OPPONENT -> applyPeekOpponentPower(players, targetPlayerIndex, targetCardIndex);
-            case PEEK -> applyPeekPower(players, board, targetPlayerIndex, targetCardIndex, riverIndex);
+            case PEEK -> applyPeekPower(currentPlayer, targetCardIndex);
             case SWAP -> {
                 applySwapPower(currentPlayer, players, myCardIndex, targetPlayerIndex, targetCardIndex);
                 yield Collections.emptyList();

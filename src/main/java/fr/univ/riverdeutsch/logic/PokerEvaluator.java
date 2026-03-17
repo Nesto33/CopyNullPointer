@@ -13,15 +13,12 @@ public class PokerEvaluator {
 
         HandType bestHand = detectBestHand(hand, river);
 
-
         if (bestHand == HandType.CARRE) return -99;
-
 
         List<Card> allCards = new ArrayList<>(hand);
         allCards.addAll(river);
         Map<Integer, Long> countsAll = allCards.stream()
                 .collect(Collectors.groupingBy(Card::getRank, Collectors.counting()));
-
 
         int handWeight = 0;
 
@@ -51,7 +48,6 @@ public class PokerEvaluator {
         //là j'applique les bonus de la main détectée.
         return handWeight - bestHand.bonusValue;
     }
-
 
     public static int compareEqualScores(List<Card> handP1, List<Card> handP2) {
         if (handP1.isEmpty() && handP2.isEmpty()) {
@@ -84,7 +80,6 @@ public class PokerEvaluator {
         List<Long> occurrences = new ArrayList<>(counts.values());
         occurrences.sort(Collections.reverseOrder());
 
-
         if (occurrences.contains(4L)) return HandType.CARRE;
         if (occurrences.contains(3L) && occurrences.contains(2L)) return HandType.FULL;
         //voir piur la condition 2 brelans.
@@ -116,10 +111,5 @@ public class PokerEvaluator {
         public String getPowerUp() {
             return this.powerUp;
         }
-
-
     }
-
 }
-    
-

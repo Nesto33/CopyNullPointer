@@ -1,11 +1,13 @@
 package fr.univ.riverdeutsch.model;
 
+import java.io.Serializable;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Stack;
 
-public class  Board {
+public class Board implements Serializable {
+    private static final long serialVersionUID = 1L;
+
     private final Deck deck;
     private final List<Card> river;
     private final Stack<Card> discardPile;
@@ -16,8 +18,6 @@ public class  Board {
 
         this.river = new ArrayList<>();
         this.discardPile = new Stack<>();
-
-
     }
 
     public void initializeBoard(){
@@ -59,7 +59,6 @@ public class  Board {
         return river;
     }
 
-
     //a supprimer
     public Card peekRiverCard(int index) {
         if (index >= 0 && index < river.size()) {
@@ -72,7 +71,6 @@ public class  Board {
         return deck.size() == 0;
     }
 
-
     public Stack<Card> getDiscardPile() {
         return discardPile;
     }
@@ -80,7 +78,6 @@ public class  Board {
     public int getDeckSize() {
         return deck.size();
     }
-
 
     public void reshuffleDiscardIntoDeck() {
         // S'il n'y a qu'une carte ou moins, on ne peut pas recycler
@@ -109,12 +106,5 @@ public class  Board {
 
         System.out.println("Deck reconstitué. Carte active : " + activeCard);
     }
-
-
-    }
-
-
-
-
-
+}
 

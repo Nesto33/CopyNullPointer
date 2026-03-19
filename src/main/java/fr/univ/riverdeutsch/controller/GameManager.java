@@ -18,21 +18,19 @@ public class GameManager implements Serializable {
     private final PowerEngine powerEngine;
     private final RoundManager roundManager;
 
-    // transient : cet attribut ne sera pas sérialisé/envoyé sur le réseau
+    // transient : ne sera pas sérialisé/envoyé sur le réseau
     private transient GameEventListener gameEventListener;
 
     private int currentPlayerIndex;
     private boolean snapEnabled = false;
     private Card pendingCard = null;
     private Player deutschCaller = null;
+    private boolean isFinalTurn = false;
     private int roundCount = 0;
     private Integer firstSelectedCardIndex = null;
 
-    // Mémoire centrale des cartes que chaque joueur a le droit de voir (pour mode réseau)
+    // Cartes que chaque joueur est autorisé à voir (nécessaire pour le réseau)
     private Map<String, List<Card>> visibleCardsMap = new HashMap<>();
-
-    // Stocke le choix de chaque joueur pour la phase d'annonce (utiliser la rivière ou non)
-    private Map<String, Boolean> riverChoices = new HashMap<>();
 
     public GameManager() {
         this.board = new Board();
@@ -44,8 +42,7 @@ public class GameManager implements Serializable {
 
     public enum GameState {
         NORMAL,
-        WAITING_FOR_POWER_TARGET,
-        ANNOUNCEMENT // Attente des choix de la phase d'annonce (après Deutsch)
+        WAITING_FOR_POWER_TARGET
     }
 
     private GameState currentState = GameState.NORMAL;
@@ -59,7 +56,6 @@ public class GameManager implements Serializable {
     public GameState getCurrentState() { return this.currentState; }
     public Card getActivePowerCard() { return this.activePowerCard; }
     public Map<String, List<Card>> getVisibleCardsMap() { return this.visibleCardsMap; }
-    public Map<String, Boolean> getRiverChoices() { return this.riverChoices; }
 
     // SETTERS
     public void setGameEventListener(GameEventListener listener) {
@@ -76,13 +72,8 @@ public class GameManager implements Serializable {
         this.currentPlayerIndex = 0;
         this.snapEnabled = false;
         this.deutschCaller = null;
+        this.isFinalTurn = false;
         this.pendingCard = null;
-
-        // Réinitialiser les points
-        for (Player p : players) {
-            p.addGamePoints(-p.getTotalGamePoints());
-            p.setNextRoundBonus(PokerEvaluator.HandType.NONE);
-        }
 
         board.initializeBoard();
         startNewRound();
@@ -91,33 +82,17 @@ public class GameManager implements Serializable {
     public void nextTurn() {
         if (players.isEmpty()) return;
         int nextIndex = (currentPlayerIndex + 1) % players.size();
+        Player nextPlayer = players.get(nextIndex);
+
+        if (isFinalTurn && nextPlayer.equals(deutschCaller)) {
+            System.out.println("Fin de la manche ! Décompte des points...");
+            chechVictory();
+            return;
+        }
         currentPlayerIndex = nextIndex;
 
         if (gameEventListener != null) {
             gameEventListener.onTurnChanged(getCurrentPlayer());
-        }
-    }
-
-    // Démarre la phase d'annonce : toutes les cartes sont révélées, on attend les votes
-    public void startAnnouncementPhase() {
-        this.currentState = GameState.ANNOUNCEMENT;
-
-        for (Player p : players) {
-            for (Card c : p.getHand()) c.setFaceUp(true);
-        }
-        for (Card c : board.getRiver()) c.setFaceUp(true);
-
-        if (gameEventListener != null) {
-            gameEventListener.onGameMessage("PHASE D'ANNONCE : UTILISEZ-VOUS LA RIVIÈRE ?", "WARNING");
-        }
-    }
-
-    // Réception du choix d'un joueur concernant la rivière
-    public void submitRiverChoice(Player player, boolean useRiver) {
-        this.riverChoices.put(player.getName(), useRiver);
-
-        if (this.riverChoices.size() == this.players.size()) {
-            chechVictory();
         }
     }
 
@@ -145,17 +120,17 @@ public class GameManager implements Serializable {
         );
 
         if (gameEventListener != null) {
-            Player notifyTarget = (targetPlayerIndex != null) ? players.get(targetPlayerIndex) : null;
-            gameEventListener.onPowerExecuted(card, getCurrentPlayer(), notifyTarget);
+            target = (targetPlayerIndex != null) ? players.get(targetPlayerIndex) : null;
+            gameEventListener.onPowerExecuted(card, getCurrentPlayer(), target);
 
             if (card.getPower() == Card.Power.ATTACK && targetHasGodMod) {
-                gameEventListener.onGameMessage("⚡ GOD MOD ! " + notifyTarget.getName() + " est intouchable !", "WARNING");
+                gameEventListener.onGameMessage("⚡ GOD MOD ! " + target.getName() + " est intouchable !", "WARNING");
             } else if (targetWasProtected && target != null && !target.getisProtected()) {
                 gameEventListener.onGameMessage("🛡️ BOUCLIER ! L'attaque contre " + target.getName() + " est bloquée.", "SUCCESS");
             }
-            if (card.getPower() == Card.Power.SWAP && notifyTarget != null) {
+            if (card.getPower() == Card.Power.SWAP && target != null) {
                 gameEventListener.onGameMessage("🔄 ÉCHANGE ! " + getCurrentPlayer().getName() +
-                        " a volé une carte à " + notifyTarget.getName(), "INFO");
+                        " a volé une carte à " + target.getName(), "INFO");
             }
         }
         return result;
@@ -170,30 +145,23 @@ public class GameManager implements Serializable {
 
         this.snapEnabled = false;
         this.deutschCaller = null;
+        this.isFinalTurn = false;
         this.pendingCard = null;
-        this.riverChoices.clear();
-        this.currentState = GameState.NORMAL;
 
         roundManager.resetForNewRound(board, players);
         board.initializeBoard();
         roundManager.distributeInitialCards(board, players);
 
-        // Calcul des cartes visibles par joueur au début de la manche
-        this.visibleCardsMap.clear();
         Map<Player, List<Card>> allPeeks = new HashMap<>();
+        this.visibleCardsMap.clear();
 
         for (Player player : players) {
             int cardsToReveal = roundManager.getPeekCount(player);
-            List<Card> cardsToShow = new ArrayList<>(getInitialPeekCard(player, cardsToReveal));
-
-            // Bonus PAIR : voir la première carte de la rivière
-            Card bonusRiver = roundManager.getBonusRiverCard(player, board);
-            if (bonusRiver != null) {
-                cardsToShow.add(bonusRiver);
-            }
-
-            this.visibleCardsMap.put(player.getName(), cardsToShow);
+            List<Card> cardsToShow = getInitialPeekCard(player, cardsToReveal);
             allPeeks.put(player, cardsToShow);
+            this.visibleCardsMap.put(player.getName(), new ArrayList<>(cardsToShow));
+
+            roundManager.getBonusRiverCard(player, board);
         }
 
         if (gameEventListener != null) {
@@ -248,7 +216,7 @@ public class GameManager implements Serializable {
         this.snapEnabled = true;
         pendingCard = null;
 
-        // Le pouvoir est sur la carte remplacée (oldCard)
+        // Le pouvoir est sur la carte déplacée (oldCard)
         if (oldCard.getPower() != Card.Power.NONE) {
             this.currentState = GameState.WAITING_FOR_POWER_TARGET;
             this.activePowerCard = oldCard;
@@ -305,18 +273,12 @@ public class GameManager implements Serializable {
             boolean isPeekPower = power == Card.Power.PEEK || power == Card.Power.PEEK_OPPONENT || power == Card.Power.PEEK_RIVER;
 
             if (isPeekPower) {
-                if (revealedCards != null && !revealedCards.isEmpty()) {
-                    // Mémoriser les cartes vues dans visibleCardsMap pour la sérialisation réseau
+                if (gameEventListener != null && revealedCards != null && !revealedCards.isEmpty()) {
+                    // Mémoriser les cartes vues dans visibleCardsMap (pour le réseau)
                     visibleCardsMap.computeIfAbsent(getCurrentPlayer().getName(), k -> new ArrayList<>())
                             .addAll(revealedCards);
-
-                    if (gameEventListener != null) {
-                        gameEventListener.onCardsRevealed(revealedCards);
-                        // La vue appellera concludePowerVision() après l'affichage temporaire
-                    } else {
-                        finalizePower();
-                        nextTurn();
-                    }
+                    gameEventListener.onCardsRevealed(revealedCards);
+                    // La vue appellera concludePowerVision() après affichage temporaire
                 } else {
                     finalizePower();
                     nextTurn();
@@ -339,7 +301,6 @@ public class GameManager implements Serializable {
             System.out.println("Snap refusé : Manche en cours d'initialisation.");
             return false;
         }
-        if (board.getDiscardPile().isEmpty()) return false;
 
         if (cardIndex < 0 || cardIndex >= player.getHandSize()) return false;
         Card playerCard = player.getHand().get(cardIndex);
@@ -357,7 +318,6 @@ public class GameManager implements Serializable {
             return true;
         } else {
             System.out.println("RATÉ ! Pénalité pour " + player.getName());
-
             Card penalty = board.drawFromDeck();
             if (penalty != null) {
                 penalty.setFaceUp(false);
@@ -382,10 +342,10 @@ public class GameManager implements Serializable {
 
         player.callDeutsch();
         this.deutschCaller = player;
-        System.out.println("DEUTSCH ! " + player.getName() + " arrête la manche immédiatement.");
+        this.isFinalTurn = true;
 
-        // Passe directement en phase d'annonce (toutes les cartes révélées, vote rivière)
-        startAnnouncementPhase();
+        System.out.println("DEUTSCH ! " + player.getName() + " tente d'arrêter la manche.");
+        nextTurn();
     }
 
     // FIN DE JEU
@@ -394,11 +354,7 @@ public class GameManager implements Serializable {
         List<PlayerScore> scores = new ArrayList<>();
 
         for (Player p : players) {
-            // Utiliser la rivière seulement si le joueur a voté OUI (par défaut : oui)
-            boolean useRiver = riverChoices.getOrDefault(p.getName(), true);
-            List<Card> riverToUse = useRiver ? board.getRiver() : Collections.emptyList();
-
-            int roundScore = PokerEvaluator.calculateFinalWeight(p.getHand(), riverToUse);
+            int roundScore = PokerEvaluator.calculateFinalWeight(p.getHand(), board.getRiver());
             scores.add(new PlayerScore(p, roundScore));
             p.setLastRoundScore(roundScore);
         }
@@ -415,15 +371,14 @@ public class GameManager implements Serializable {
             deutschCaller.addGamePoints(10);
         }
 
-        // Points de classement fixes (0, 5, 10, 15)
-        int[] rankingPoints = {0, 5, 10, 15};
+        int[] points = {0, 5, 10, 15};
         for (int i = 0; i < scores.size(); i++) {
             Player p = scores.get(i).player;
-            int pointsToAssign = (i < rankingPoints.length) ? rankingPoints[i] : 15;
+            int pointsToAssign = (i < points.length) ? points[i] : 15;
             p.addGamePoints(pointsToAssign);
 
             System.out.println((i + 1) + ". " + p.getName() +
-                    " | Score manche: " + scores.get(i).score +
+                    " | Score: " + scores.get(i).score +
                     " | Points gagnés: +" + pointsToAssign +
                     " | Total: " + p.getTotalGamePoints());
         }

@@ -20,7 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class GameView extends BorderPane implements GameEventListener {
-    // Non-final pour permettre la mise à jour réseau (remplacement du GameManager sérialisé)
+    // Non-final pour permettre la resynchronisation réseau
     private GameManager gameManager;
     private Player localPlayer;
 
@@ -33,7 +33,7 @@ public class GameView extends BorderPane implements GameEventListener {
     // Null en mode local, non-null en mode réseau
     private final GameClient gameClient;
 
-    /** Constructeur mode local (sans réseau) */
+    /** Constructeur mode local (sans réseau) — comportement identique à l'original */
     public GameView(GameManager gameManager, Player localPlayer) {
         this(gameManager, localPlayer, null);
     }
@@ -51,40 +51,50 @@ public class GameView extends BorderPane implements GameEventListener {
 
         this.gameManager.setGameEventListener(this);
 
-        // En mode réseau : brancher la vue sur le flux de messages du client
+        // Mode réseau : abonnement aux messages du serveur
         if (this.gameClient != null) {
-            this.gameClient.setMessageHandler(message -> {
-                Platform.runLater(() -> processServerMessage(message));
-            });
+            this.gameClient.setMessageHandler(msg -> Platform.runLater(() -> processServerMessage(msg)));
         }
 
         renderBoard();
     }
 
-    /** Traitement des messages reçus du serveur (mode réseau uniquement) */
+    /** Traitement des messages reçus du serveur (mode réseau) */
     private void processServerMessage(GameMessage msg) {
         String action = msg.getAction();
 
-        if ("UPDATE_BOARD".equals(action) || "GAME_STARTED".equals(action) || "ROUND_ENDED".equals(action)) {
-            // Remplacer le GameManager local par celui envoyé par le serveur
+        if ("UPDATE_BOARD".equals(action) || "GAME_STARTED".equals(action)) {
             this.gameManager = (GameManager) msg.getPayload();
             this.gameManager.setGameEventListener(this);
-
-            // Resynchroniser le localPlayer avec l'instance du nouveau GameManager
-            for (Player p : this.gameManager.getPlayers()) {
-                if (p.getName().equals(this.localPlayer.getName())) {
-                    this.localPlayer = p;
-                    break;
-                }
-            }
+            resyncLocalPlayer();
             renderBoard();
-
             if ("GAME_STARTED".equals(action)) {
                 onGameMessage("LA PARTIE COMMENCE !", "SUCCESS");
-            } else if ("ROUND_ENDED".equals(action)) {
-                List<Player> sortedPlayers = new ArrayList<>(this.gameManager.getPlayers());
-                sortedPlayers.sort((a, b) -> Integer.compare(a.getTotalGamePoints(), b.getTotalGamePoints()));
-                onRoundEnded(sortedPlayers);
+            }
+        } else if ("ROUND_ENDED".equals(action)) {
+            this.gameManager = (GameManager) msg.getPayload();
+            this.gameManager.setGameEventListener(this);
+            resyncLocalPlayer();
+            renderBoard();
+            List<Player> sorted = new ArrayList<>(this.gameManager.getPlayers());
+            sorted.sort((a, b) -> Integer.compare(a.getTotalGamePoints(), b.getTotalGamePoints()));
+            onRoundEnded(sorted);
+        } else if ("GAME_ENDED".equals(action)) {
+            this.gameManager = (GameManager) msg.getPayload();
+            this.gameManager.setGameEventListener(this);
+            resyncLocalPlayer();
+            Player winner = this.gameManager.getPlayers().stream()
+                    .min((a, b) -> Integer.compare(a.getTotalGamePoints(), b.getTotalGamePoints()))
+                    .orElse(this.gameManager.getPlayers().get(0));
+            onGameEnded(winner);
+        }
+    }
+
+    private void resyncLocalPlayer() {
+        for (Player p : this.gameManager.getPlayers()) {
+            if (p.getName().equals(this.localPlayer.getName())) {
+                this.localPlayer = p;
+                break;
             }
         }
     }
@@ -103,6 +113,7 @@ public class GameView extends BorderPane implements GameEventListener {
             if (gameManager.getCurrentState() == GameManager.GameState.NORMAL) {
                 this.canDraw = true;
                 renderBoard();
+                System.out.println("Fenêtre de Snap terminée, " + newPlayer.getName() + " peut piocher.");
             }
         });
         snapWindow.play();
@@ -111,7 +122,6 @@ public class GameView extends BorderPane implements GameEventListener {
     @Override
     public void onRoundStarted(int roundNumber, java.util.Map<Player, List<Card>> cardsToReveal) {
         renderBoard();
-        // Affichage temporaire des cartes initiales visibles (mode local)
         if (cardsToReveal != null && cardsToReveal.containsKey(localPlayer)) {
             showCardsTemporarily(cardsToReveal.get(localPlayer), 8.0);
         }
@@ -265,11 +275,10 @@ public class GameView extends BorderPane implements GameEventListener {
 
     @Override
     public void onBackToMenu() {
-        // Non utilisé ici ; implémenté pour respecter le contrat de l'interface
+        // Non utilisé dans la vue de jeu
     }
 
     public void renderBoard() {
-        // Arrêter toutes les animations actives avant de reconstruire
         for (Transition t : activeAnimations) t.stop();
         activeAnimations.clear();
 
@@ -287,18 +296,12 @@ public class GameView extends BorderPane implements GameEventListener {
         rootContainer.getChildren().add(boardLayer);
         rootContainer.getChildren().add(actionHUD);
 
-        // Overlay carte piochée (uniquement si c'est mon tour)
         Card pending = gameManager.getPendingCard();
-        if (pending != null && isMyTurn()) {
+        if (pending != null) {
             rootContainer.getChildren().add(createPendingCardOverlay(pending));
         }
 
         this.setCenter(rootContainer);
-    }
-
-    private boolean isMyTurn() {
-        Player current = gameManager.getCurrentPlayer();
-        return current != null && current.getName().equals(localPlayer.getName());
     }
 
     private StackPane createPendingCardOverlay(Card pending) {
@@ -342,7 +345,7 @@ public class GameView extends BorderPane implements GameEventListener {
 
     private void setupOpponents(BorderPane board) {
         List<Player> opponents = gameManager.getPlayers().stream()
-                .filter(p -> !p.getName().equals(localPlayer.getName()))
+                .filter(p -> !p.equals(localPlayer))
                 .toList();
 
         if (opponents.size() >= 1) {
@@ -379,7 +382,7 @@ public class GameView extends BorderPane implements GameEventListener {
 
         double cardWidth = isLocal ? 150 : 80;
 
-        // Cartes visibles : temporaryKnowledge (local) + visibleCardsMap (réseau/both)
+        // Cartes autorisées : temporaryKnowledge (local) + visibleCardsMap (réseau)
         List<Card> authorizedCards = gameManager.getVisibleCardsMap().get(localPlayer.getName());
 
         for (Card card : player.getHand()) {
@@ -391,55 +394,37 @@ public class GameView extends BorderPane implements GameEventListener {
             cv.setCardSize(cardWidth);
 
             cv.setOnMouseClicked(e -> {
-                boolean myTurn = isMyTurn();
-
-                if (isLocal) {
+                // CAS 1 : Mode "Pouvoir"
+                if (gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET) {
+                    int playerIdx = gameManager.getPlayers().indexOf(player);
                     int cardIdx = player.getHand().indexOf(card);
-
-                    // Cible pour un pouvoir
-                    if (gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET) {
-                        if (!myTurn) return;
-                        int playerIdx = gameManager.getPlayers().indexOf(player);
-                        if (gameClient != null) {
-                            gameClient.send(new GameMessage("POWER_TARGET_PLAYER", new int[]{playerIdx, cardIdx}));
-                        } else {
-                            gameManager.handleTargetSelected(playerIdx, cardIdx, null);
-                        }
+                    if (gameClient != null) {
+                        gameClient.send(new GameMessage("POWER_TARGET_PLAYER", new int[]{playerIdx, cardIdx}));
+                    } else {
+                        gameManager.handleTargetSelected(playerIdx, cardIdx, null);
                     }
-                    // Échange avec la carte piochée
-                    else if (myTurn && gameManager.getPendingCard() != null) {
-                        handleCardClick(card);
-                    }
-                    // Tentative de Snap (n'importe quand)
-                    else if (gameManager.getCurrentState() == GameManager.GameState.NORMAL
-                            && gameManager.getPendingCard() == null) {
-                        if (gameClient != null) {
-                            gameClient.send(new GameMessage("ATTEMPT_SNAP", new Object[]{localPlayer.getName(), cardIdx}));
-                        } else {
-                            gameManager.checkSnap(localPlayer, cardIdx);
-                            renderBoard();
-                        }
-                    }
-                } else {
-                    // Carte d'un adversaire → uniquement pour cibler un pouvoir
-                    if (gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET) {
-                        if (!myTurn) return;
-                        int playerIdx = gameManager.getPlayers().indexOf(player);
-                        int cardIdx = player.getHand().indexOf(card);
-                        if (gameClient != null) {
-                            gameClient.send(new GameMessage("POWER_TARGET_PLAYER", new int[]{playerIdx, cardIdx}));
-                        } else {
-                            gameManager.handleTargetSelected(playerIdx, cardIdx, null);
-                        }
+                }
+                // CAS 2 : Échange avec la carte piochée (uniquement ma main)
+                else if (isLocal && gameManager.getPendingCard() != null) {
+                    handleCardClick(card);
+                }
+                // CAS 3 : Tentative de Snap sur ma propre carte (n'importe quand)
+                else if (isLocal) {
+                    int cardIdx = player.getHand().indexOf(card);
+                    if (gameClient != null) {
+                        gameClient.send(new GameMessage("ATTEMPT_SNAP", new Object[]{localPlayer.getName(), cardIdx}));
+                    } else {
+                        gameManager.checkSnap(localPlayer, cardIdx);
+                        renderBoard();
                     }
                 }
             });
 
-            // Effets visuels selon l'état du jeu
+            // Effets visuels
             boolean isPowerWaiting = gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET;
             Card activePowerCard = gameManager.getActivePowerCard();
             Card.Power activePower = (isPowerWaiting && activePowerCard != null) ? activePowerCard.getPower() : null;
-            boolean isSelf = player.getName().equals(localPlayer.getName());
+            boolean isSelf = player.equals(localPlayer);
             boolean isOpponent = !isSelf;
 
             boolean isTargetable = false;
@@ -513,7 +498,6 @@ public class GameView extends BorderPane implements GameEventListener {
             }
 
             cv.setOnMouseClicked(e -> {
-                if (!isMyTurn()) return;
                 if (gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET) {
                     int riverIndex = gameManager.getBoard().getRiver().indexOf(card);
                     if (gameClient != null) {
@@ -531,9 +515,11 @@ public class GameView extends BorderPane implements GameEventListener {
         HBox pilesBox = new HBox(60);
         pilesBox.setAlignment(Pos.CENTER);
 
-        boolean myTurn = isMyTurn();
-        boolean drawAuthorized = this.canDraw
-                && myTurn
+        Player currentPlayer = gameManager.getCurrentPlayer();
+        boolean isMyTurn = currentPlayer != null && currentPlayer.getName().equals(localPlayer.getName());
+
+        // En réseau : on n'a pas de canDraw (pas de timer local), le serveur valide les actions
+        boolean drawAuthorized = (gameClient != null ? isMyTurn : (this.canDraw && isMyTurn))
                 && gameManager.getPendingCard() == null
                 && gameManager.getCurrentState() == GameManager.GameState.NORMAL;
 
@@ -556,7 +542,7 @@ public class GameView extends BorderPane implements GameEventListener {
         } else {
             deckBox.setOpacity(0.5);
             deckBox.setOnMouseClicked(e -> {
-                if (myTurn) {
+                if (currentPlayer != null && currentPlayer.equals(localPlayer)) {
                     onGameMessage("PATIENTEZ... (FENÊTRE DE SNAP)", "INFO");
                 }
             });
@@ -578,13 +564,12 @@ public class GameView extends BorderPane implements GameEventListener {
         AnchorPane anchor = new AnchorPane();
         anchor.setPickOnBounds(false);
 
-        boolean myTurn = isMyTurn();
+        Player currentPlayer = gameManager.getCurrentPlayer();
+        boolean isMyTurn = currentPlayer != null && currentPlayer.getName().equals(localPlayer.getName());
         boolean hasPending = gameManager.getPendingCard() != null;
         boolean powerActive = gameManager.getCurrentState() == GameManager.GameState.WAITING_FOR_POWER_TARGET;
 
-        // Bouton DEUTSCH
-        if (myTurn && !hasPending && !powerActive
-                && gameManager.getCurrentState() != GameManager.GameState.ANNOUNCEMENT) {
+        if (isMyTurn && !hasPending && !powerActive) {
             Button deutschBtn = new Button("DEUTSCH !");
             deutschBtn.getStyleClass().add("menu-btn");
             deutschBtn.setStyle("-fx-border-color: #ff00ff; -fx-font-size: 16px;");
@@ -601,57 +586,7 @@ public class GameView extends BorderPane implements GameEventListener {
             anchor.getChildren().add(deutschBtn);
         }
 
-        // HUD de la Phase d'Annonce (vote rivière)
-        if (gameManager.getCurrentState() == GameManager.GameState.ANNOUNCEMENT) {
-            if (!gameManager.getRiverChoices().containsKey(localPlayer.getName())) {
-                VBox choiceBox = new VBox(10);
-                choiceBox.setAlignment(Pos.CENTER);
-                choiceBox.setStyle("-fx-background-color: rgba(0,0,0,0.8); -fx-padding: 20; " +
-                        "-fx-background-radius: 10; -fx-border-color: #f1c40f; -fx-border-width: 2;");
-
-                Label lbl = new Label("VOULEZ-VOUS UTILISER LA RIVIÈRE ?");
-                lbl.setStyle("-fx-text-fill: white; -fx-font-size: 18px; -fx-font-family: 'Metal Slug';");
-
-                HBox btns = new HBox(20);
-                btns.setAlignment(Pos.CENTER);
-
-                Button btnYes = new Button("OUI");
-                btnYes.getStyleClass().add("menu-btn");
-                btnYes.setStyle("-fx-border-color: #2ecc71; -fx-text-fill: #2ecc71;");
-                btnYes.setOnAction(e -> sendRiverChoice(true));
-
-                Button btnNo = new Button("NON");
-                btnNo.getStyleClass().add("menu-btn");
-                btnNo.setStyle("-fx-border-color: #e74c3c; -fx-text-fill: #e74c3c;");
-                btnNo.setOnAction(e -> sendRiverChoice(false));
-
-                btns.getChildren().addAll(btnYes, btnNo);
-                choiceBox.getChildren().addAll(lbl, btns);
-
-                AnchorPane.setBottomAnchor(choiceBox, 50.0);
-                AnchorPane.setLeftAnchor(choiceBox, 50.0);
-                anchor.getChildren().add(choiceBox);
-            } else {
-                Label waitLbl = new Label("EN ATTENTE DES AUTRES JOUEURS...");
-                waitLbl.setStyle("-fx-text-fill: yellow; -fx-font-size: 16px; -fx-font-family: 'Metal Slug'; " +
-                        "-fx-background-color: rgba(0,0,0,0.8); -fx-padding: 10;");
-                AnchorPane.setBottomAnchor(waitLbl, 50.0);
-                AnchorPane.setLeftAnchor(waitLbl, 50.0);
-                anchor.getChildren().add(waitLbl);
-            }
-        }
-
         return anchor;
-    }
-
-    /** Envoi du choix de la rivière (mode réseau ou local) */
-    private void sendRiverChoice(boolean choice) {
-        if (gameClient != null) {
-            gameClient.send(new GameMessage("RIVER_CHOICE", new Object[]{localPlayer.getName(), choice}));
-        } else {
-            gameManager.submitRiverChoice(localPlayer, choice);
-            renderBoard();
-        }
     }
 
     private void setupHoverEffect(CardView2 cv) {
@@ -686,7 +621,7 @@ public class GameView extends BorderPane implements GameEventListener {
     }
 
     private void handleCardClick(Card card) {
-        if (gameManager.getPendingCard() != null && isMyTurn()) {
+        if (gameManager.getPendingCard() != null && gameManager.getCurrentPlayer().equals(localPlayer)) {
             int index = localPlayer.getHand().indexOf(card);
             if (gameClient != null) {
                 gameClient.send(new GameMessage("SWAP_PENDING_CARD", index));
